@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Bin Boss simulation tests</title>
+<style>body{background:#fff;font:13px monospace} canvas,img{image-rendering:pixelated;width:960px}</style>
+</head>
+<body>
+<script>window.BINBOSS_TEST = true;</script>
+<canvas id="game" width="320" height="256"></canvas>
+<script src="../game.js"></script>
+<script>
+// Steps the game deterministically and checks the demo rules from TASK.md.
+// Run headless:  google-chrome --headless --dump-dom tests/sim.html | grep -E 'PASS|FAIL'
+const B = window.BinBoss, out = [], snaps = [];
+const ok = (cond, msg) => out.push((cond ? 'PASS ' : 'FAIL ') + msg);
+const step = () => B.update(B.consts.STEP);
+const run = secs => { for (let i = 0; i < Math.round(secs * 60); i++) step(); };
+const runUntil = (fn, maxSecs = 30) => {
+  for (let i = 0; i < maxSecs * 60; i++) { if (fn()) return true; step(); }
+  return fn();
+};
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const snap = label => { B.render(); snaps.push([label, document.getElementById('game').toDataURL()]); };
+
+try {
+  ok(B.consts.LORRY_SPEED > B.consts.WORKER_SPEED, 'lorry is faster than the crew walk');
+
+  B.newGame();
+  let G = B.G;
+  run(2);
+  ok(!G.lorry.stopped && G.lorry.s > 0, 'lorry drives forward automatically');
+
+  ok(B.dispatch(0) === false && G.workers[0].state === 'aboard', 'cannot send a worker while the lorry moves');
+
+  // drive a little way up the street, then stop
+  run(2);
+  B.keys.space = true;
+  step();
+  const s0 = G.lorry.s;
+  run(1);
+  ok(G.lorry.stopped && G.lorry.s === s0, 'holding space stops the lorry');
+
+  const dock = B.dockPoint(0);
+  const fullFree = G.bins.filter(b => b.full && !b.claimedBy);
+  const nearest = fullFree.reduce((a, b) => (dist(a, dock) <= dist(b, dock) ? a : b));
+  ok(B.dispatch(0) && G.workers[0].bin === nearest, 'worker 1 goes for the nearest full bin');
+  ok(B.dispatch(1) && G.workers[1].bin !== G.workers[0].bin, 'worker 2 picks a different bin');
+  ok(G.workers[1].bin.claimedBy === G.workers[1], 'bin is marked as targeted');
+  ok(B.dispatch(0) === false, 'a busy worker cannot be sent again');
+  snap('Two workers sent out (space held)');
+
+  const w = G.workers[0], bin = w.bin, home = { x: bin.x, y: bin.y };
+  ok(runUntil(() => w.state === 'toLorry'), 'step 1: worker reaches the bin and picks it up');
+  ok(bin.carried, 'bin is being carried');
+
+  // let the lorry drive off: emptying must not happen, worker keeps following
+  B.keys.space = false;
+  run(0.5);
+  const d1 = dist(w, B.dockPoint(0));
+  run(3);
+  const d2 = dist(w, B.dockPoint(0));
+  ok(bin.full && w.state === 'toLorry', 'step 2 does not complete while the lorry moves');
+  ok(d2 > d1, `worker falls behind the moving lorry (${d1.toFixed(1)} -> ${d2.toFixed(1)}px)`);
+  snap('Lorry driving away, worker 1 chasing with a full bin');
+
+  B.keys.space = true;
+  const emptiedBefore = G.emptied;
+  ok(runUntil(() => w.state === 'returnBin'), 'step 2 completes once the lorry stops');
+  ok(!bin.full && G.emptied === emptiedBefore + 1, 'bin emptied and counted');
+
+  ok(runUntil(() => w.state === 'toHome'), 'step 3: bin returned');
+  ok(bin.x === home.x && bin.y === home.y && !bin.carried && !bin.claimedBy, 'bin back in its original spot and released');
+
+  B.keys.space = false;
+  run(2);
+  ok(w.state === 'toHome', 'step 4 does not complete while the lorry moves');
+  B.keys.space = true;
+  ok(runUntil(() => w.state === 'aboard'), 'step 4: worker gets back on once the lorry stops');
+
+  // empty everything still claimed, then drive to the end
+  ok(runUntil(() => G.workers.every(x => x.state === 'aboard')), 'all crew back on board');
+  B.keys.space = false;
+  ok(runUntil(() => G.mode === 'over', 60), 'lorry reaches the exit and the round ends');
+  ok(G.result && G.result.emptied === G.emptied && G.result.total === G.bins.length, 'results recorded');
+  snap('Results screen');
+
+  // the lorry waits at the exit for crew left outside
+  B.newGame(); G = B.G;
+  B.keys.space = false;
+  runUntil(() => G.lorry.s > B.HOLD_S - 30);
+  B.keys.space = true; step();
+  B.dispatch(2);
+  B.keys.space = false;
+  run(4);
+  ok(G.mode === 'play' && G.lorry.s <= B.HOLD_S, 'lorry holds at the exit while crew are outside');
+  ok(runUntil(() => G.mode === 'over', 60), 'lorry leaves once everyone is aboard');
+} catch (e) {
+  out.push('FAIL exception: ' + e.stack);
+}
+
+const pre = document.createElement('pre');
+pre.textContent = out.join('\n');
+document.body.prepend(pre);
+for (const [label, url] of snaps) {
+  const h = document.createElement('h3'); h.textContent = label; document.body.append(h);
+  const img = new Image(); img.src = url; document.body.append(img);
+}
+document.getElementById('game').remove();
+</script>
+</body>
+</html>

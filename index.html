@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bin Boss</title>
+<meta name="claude:search" content="Bin Boss is a retro 8-bit arcade game in the browser where you manage the crew of a bin lorry driving round a U-shaped street. Hold Space to stop the lorry and press 1 to 4 to send a worker to empty the nearest full bin, but crew can only tip bins and climb back on while the lorry is stopped. Pixel-art top-down view of houses, wheelie bins, a park and a green refuse truck.">
+
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0b10; color: #ccc; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center;
+         font: 14px/1.4 monospace; }
+  canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block;
+           border: 4px solid #222; }
+  p { margin: 10px 0 0; text-align: center; }
+  kbd { border: 1px solid #555; border-radius: 3px; padding: 0 4px; color: #fff; }
+</style>
+</head>
+<body>
+<canvas id="game" width="320" height="256"></canvas>
+<p><kbd>Enter</kbd> start &nbsp; hold <kbd>Space</kbd> stop lorry &nbsp;
+   <kbd>1</kbd>–<kbd>4</kbd> send worker &nbsp; <kbd>M</kbd> sound on/off</p>
+<script src="game.js"></script>
+</body>
+</html>
