@@ -19,6 +19,13 @@ binBoss is an HTML5 arcade game, originally retro 8-bit in style: the player man
   - Assumptions told to the user, who didn't object: the same arrow again cancels the indicator; an indicator that can't be used stays on for the next junction; waiting at a junction counts as stopped, so crew can work; the lorry never U-turns or leaves by the entrance; the round still ends at the exit even with full bins left.
   - `CROSSROADS`, the third map, was designed by Claude at the user's request: a 3×3 grid with a crossroads in the middle. The exit is at the top right, and driving without ever indicating ends up waiting there rather than leaving.
   - Extras: `ESC` on the results screen returns to the title, and each map has its own best score.
+- **Campaign** (December 2026, first version). The user agreed this design in chat:
+  - Each level: hire one lorry and one to four crew, play the map, get a pay slip (fee − hire − missed bins − overtime), and profit goes into savings. Crew differ in walking speed, range and tipping time; lorries differ in speed.
+  - Range only limits which bins a worker sets out for. They always come back, however far away the lorry is.
+  - Overtime after the shift rather than a hard stop; no replaying levels for money; permanent upgrades are for later; the old game stays as free play.
+  - Savings never drop below zero and the cheapest team is always affordable (the council advances the fee), so there are no dead ends.
+  - Claude added the rule that the council only pays if three quarters of the bins are emptied (`PASS_SHARE`), because otherwise driving straight through made a profit. The user was told, but hasn't play-tested it.
+  - The aim of the balance is that no one team is best on every level. After changing any stat, price, fee or shift, run the balance bot. The bot's times are stretched by `PACE`, a guess: replace it when there are real times from the user.
 - The user asked for a more detailed, less retro look with the original graphics kept as a **hidden option**. `G` switches between them. Don't mention the key on screen, in `index.html` or on the title screen.
 - The current numbers: lorry 24 px/s, crew 20 px/s, pick-up 0.35s, tipping 0.9s, put-down 0.35s.
 - A playable copy is a private Claude artifact (slug `7588bb6e-2434-4cfe-88ed-f2d0efcff200`), created from `index.html` and `game.js`. It doesn't update by itself: after changing the game, republish both files to that slug with `publish_files`, using `get_artifact` to get the current version. Keep the `claude:search` meta tag in `index.html` accurate when the game changes.
@@ -33,6 +40,11 @@ There is no build step, package manager or server. The game is plain JavaScript 
   google-chrome --headless --disable-gpu --no-sandbox --dump-dom "file://$PWD/tests/sim.html" | grep -E 'PASS|FAIL'
   ```
   Every line should be `PASS`. A thrown error shows up as `FAIL exception: ...`.
+- **Check the balance** (about a minute; plays all 168 teams on every campaign level with a bot):
+  ```
+  python3 tests/balance.py
+  ```
+  `--raw out` also saves every run to `out.json`, for trying other fees or shifts without replaying. The bot compares teams; it doesn't predict a person's score.
 - **See the game:** `--screenshot=out.png --window-size=1000,8000` on the same URL renders the PASS list plus canvas snapshots taken mid-test. On `index.html` it renders the title screen.
 
 ## Architecture
@@ -45,10 +57,11 @@ All game code is in `game.js`, a single IIFE. `index.html` only hosts the `<canv
 - **Junctions:** `waysOn` lists the possible exits as left/right/straight, `nextNode` applies the indicator rules, and `driveLorry` moves the lorry. With no way chosen it waits at the give-way line (`lorry.waiting`), or in the middle of the junction if the indicator was cancelled after the line.
 - **Walking:** `map.nav(a, b)` returns the shortest walk that stays on roads and pavements (`dist` and `pts`), bending only at the inside corners of the streets. Bins must stand on the pavement or crew can't route to them.
 - **Simulation:** `update(dt)` runs at a fixed `STEP = 1/60` from the requestAnimationFrame accumulator. It is deterministic, which is what lets `tests/sim.html` step it directly. Setting `window.BINBOSS_TEST = true` before loading `game.js` stops the main loop and the sound. `window.BinBoss` exposes the state and hooks (`G`, `MAPS`, `keys`, `indicate`, `chooseMap`, `update`, `dispatch`, `dockPoint`, `render`, ...).
-- **Crew state machine** (`updateWorker`): `aboard → toBin → pickup → toLorry → returnBin → putdown → toHome → aboard`. Emptying the bin (in `toLorry`, timed by `w.progress`) and getting back on (`toHome`) only advance when `lorry.stopped` is true. Otherwise the worker keeps walking after the dock point. `WORKER_SPEED < LORRY_SPEED` must stay true, because that is the core tension of the game.
-- **Choosing a bin** (`dispatch`): the nearest bin to the worker's dock point, by walking distance, that is `full` and has no `claimedBy`. The claim is released at `putdown`, so two workers never target the same bin.
+- **Crew state machine** (`updateWorker`): `aboard → toBin → pickup → toLorry → returnBin → putdown → toHome → aboard`. Emptying the bin (in `toLorry`, timed by `w.progress`) and getting back on (`toHome`) only advance when `lorry.stopped` is true. Otherwise the worker keeps walking after the dock point. Every worker must be slower than every lorry, because that is the core tension of the game.
+- **Choosing a bin** (`dispatch`): (`nearestBin`) the nearest bin to the worker's dock point, by walking distance and within their range, that is `full` and has no `claimedBy`. The claim is released at `putdown`, so two workers never target the same bin.
 - **Lorry rules:** Space held means stopped, and so does the countdown at the start (`ready`). The lorry also holds `map.holdBack` px before `out` while any crew are outside. The round ends when it reaches `out`.
-- **Skins:** `modern` (default) and `classic` are objects with the same methods (`background`, `lorry`, `bin`, `worker`, `badge`, `progress`, `hudBar`, `panel`, `text`, `textWidth`, `snap`). `setSkin` picks one, and the shared code (`drawBins`, `drawWorkers`, `drawHud`, the panels) calls `skin.*`. Skins only draw: they must not affect the simulation. Anything new on screen needs both.
+- **Campaign:** `LORRIES`, `CREW` and `LEVELS` hold all the numbers, and `settle` works out a pay slip. `campaign` (level, savings, best, last team) is saved in `localStorage`, except in tests. `G.mode` goes `title → hire → play → payslip`; free play goes `title → play → over`. In a campaign level `G.level` and `G.team` are set, and each worker carries their own `speed`, `range` and `tip`. Free play uses `FREE_WORKER` and `LORRY_SPEED`.
+- **Skins:** `modern` (default) and `classic` are objects with the same methods (`background`, `lorry`, `bin`, `worker`, `badge`, `progress`, `hudBar`, `panel`, `plate`, `text`, `textWidth`, `snap`). `setSkin` picks one, and the shared code (`drawBins`, `drawWorkers`, `drawHud`, the panels) calls `skin.*`. Skins only draw: they must not affect the simulation. Anything new on screen needs both.
 - **Graphics:** everything is drawn in code, with no image assets. Static scenery is rendered once per map and skin to an offscreen canvas (`map.backgrounds`). Roof colours (classic) and which houses have bins come from a fixed seed per map with `rng`. In the modern skin each house's style, colours and garden come from a seed based on its position, so moving a house changes its look.
 - **Classic skin:** sprites are string grids drawn with `drawSprite` and a palette, and text uses the built-in bitmap font (`FONT`, 5px tall, mostly 3px wide). Add a glyph there before using a new character. The modern skin squeezes its text to the bitmap font's width, so layouts work in both.
 - **Sound:** short square-wave beeps through WebAudio (`sfx`). `M` mutes them.

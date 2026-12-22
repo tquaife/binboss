@@ -6,6 +6,7 @@
 
 // ---------------------------------------------------------------- constants
 const W = 320, H = 256, HUD_H = 16, MAP_H = 240;
+// Free play speeds; campaign teams have their own.
 const LORRY_SPEED = 24;   // px/s
 const WORKER_SPEED = 20;  // px/s, slightly slower than the lorry
 const PICKUP_TIME = 0.35, EMPTY_TIME = 0.9, PUTDOWN_TIME = 0.35;
@@ -332,7 +333,7 @@ const FONT = {};
     ':': '000 010 000 010 000', '/': '001 001 010 100 100', '.': '000 000 000 000 010',
     '!': '010 010 010 000 010', '-': '000 000 111 000 000', '?': '110 001 010 000 010',
     ',': '000 000 000 010 100', '(': '010 100 100 100 010', ')': '010 001 001 001 010',
-    '<': '001 010 100 010 001', '>': '100 010 001 010 100',
+    '£': '011 010 111 010 111', '<': '001 010 100 010 001', '>': '100 010 001 010 100',
     '+': '000 010 111 010 000', "'": '010 010 000 000 000', ' ': '000 000 000 000 000',
   };
   for (const k in g) FONT[k] = g[k].split(' ');
@@ -549,6 +550,7 @@ const classic = {
     rect(ctx, x + 1, y + 1, w - 2, h - 2, C.black);
     rect(ctx, x + 2, y + 2, w - 4, h - 4, '#1b1b2a');
   },
+  plate: (x, y, w, h, colour) => rect(ctx, Math.round(x), Math.round(y), Math.round(w), Math.round(h), colour),
   textWidth: bitmapWidth,
   text: bitmapText,
 };
@@ -1021,6 +1023,7 @@ const modern = (() => {
       shadowed(ctx, 2, () => box(ctx, x, y, w, h, r, '#f7f4ea'));
       box(ctx, x + 1, y + 1, w - 2, h - 2, r - 1, lin(ctx, 0, y, 0, y + h, '#2f4350', '#1a262f'));
     },
+    plate: (x, y, w, h, colour) => box(ctx, x, y, w, h, Math.min(3, h / 2), colour),
     // Same width as the bitmap font at most, so every layout works in both skins.
     textWidth(str, scale) {
       ctx.save();
@@ -1056,18 +1059,24 @@ function setSkin(next, scale = 4) {
 const keys = { space: false };
 let G = null;
 
-function freshState(mode) {
+const FREE_WORKER = { name: '', speed: WORKER_SPEED, range: Infinity, tip: EMPTY_TIME };
+
+// `team` is a campaign team { lorry, crew } of indexes; without one it is free play.
+function freshState(mode, team = null) {
   const map = MAPS[mapIndex];
   return {
     map,
     route: newRoute(map),
-    mode,                     // 'title' | 'play' | 'over'
+    team,
+    level: null,              // the campaign level being played
+    mode,                     // 'title' | 'hire' | 'play' | 'over' (free play) | 'payslip' (campaign)
     t: 0,
     ready: READY_TIME,
     // indicator: null | 'left' | 'right'; waiting: at a junction with no way chosen
-    lorry: { s: 0, stopped: true, indicator: null, waiting: false },
-    workers: [0, 1, 2, 3].map(id => ({
-      id, state: 'aboard', x: 0, y: 0, bin: null, timer: 0, progress: 0,
+    lorry: { s: 0, stopped: true, indicator: null, waiting: false,
+             speed: team ? LORRIES[team.lorry].speed : LORRY_SPEED },
+    workers: (team ? team.crew.map(i => CREW[i]) : Array(MAX_CREW).fill(FREE_WORKER)).map((c, id) => ({
+      id, name: c.name, speed: c.speed, range: c.range, tip: c.tip, state: 'aboard', x: 0, y: 0, bin: null, timer: 0, progress: 0,
       atDock: false, moving: false, face: 1,
     })),
     bins: map.houses.filter(h => h.bin).map(h => ({
@@ -1079,10 +1088,26 @@ function freshState(mode) {
   };
 }
 
+// Free play on the chosen map.
 function newGame() { G = freshState('play'); }
 
-// Change the map from the title screen.
+// The title screen offers the campaign, then each map in free play.
+let onCampaign = true;
+function chooseTitle(step) {
+  const n = MAPS.length + 1, at = ((onCampaign ? 0 : mapIndex + 1) + step + n) % n;
+  confirmReset = false;
+  if (at === 0) showCampaignTitle();
+  else { mapIndex = at - 1; chooseMap(0); }
+}
+function showCampaignTitle() {
+  onCampaign = true;
+  mapIndex = LEVELS[campaign.level].map;
+  G = freshState('title');
+}
+
+// Change the free play map.
 function chooseMap(step) {
+  onCampaign = false;
   mapIndex = (mapIndex + step + MAPS.length) % MAPS.length;
   G = freshState('title');
 }
@@ -1104,38 +1129,52 @@ function dockPoint(id) {
   return { x: p.x - p.dy * off, y: p.y + p.dx * off };
 }
 
-// Send worker `id` for the nearest full bin that no other worker is already after.
+// The nearest full bin to worker `id`'s side of the lorry that no other worker is after.
+function nearestBin(id) {
+  const d = dockPoint(id);
+  let bin = null, dist = Infinity;
+  for (const b of G.bins) {
+    if (!b.full || b.claimedBy) continue;
+    if (Math.hypot(b.x - d.x, b.y - d.y) >= dist) continue;     // can't be nearer; skip the slow part
+    const dd = G.map.nav(d, b).dist;      // shortest walk along the streets
+    if (dd < dist) { dist = dd; bin = b; }
+  }
+  return { bin, dist };
+}
+
+// Send worker `id` for the nearest free bin, if it is within their range. Range only limits
+// how far they set out: they always come back, however far away the lorry has gone.
 function dispatch(id) {
   if (!G || G.mode !== 'play') return false;
   const w = G.workers[id];
+  if (!w) { flash(`YOU HAVE NO WORKER ${id + 1}`); sfx('err'); return false; }
   if (!isStopped()) { flash('STOP THE LORRY FIRST! HOLD SPACE'); sfx('err'); return false; }
   if (w.state !== 'aboard') { flash(`WORKER ${id + 1} IS BUSY`); sfx('err'); return false; }
-  const d = dockPoint(id);
-  let best = null, bestD = Infinity;
-  for (const b of G.bins) {
-    if (!b.full || b.claimedBy) continue;
-    const dd = G.map.nav(d, b).dist;      // shortest walk along the streets
-    if (dd < bestD) { bestD = dd; best = b; }
-  }
+  const d = dockPoint(id), { bin: best, dist } = nearestBin(id);
   if (!best) { flash('NO FULL BINS LEFT'); sfx('err'); return false; }
+  if (dist > w.range) { flash(`TOO FAR FOR WORKER ${id + 1}, GET CLOSER`); sfx('err'); return false; }
   best.claimedBy = w;
-  Object.assign(w, { bin: best, x: d.x, y: d.y, state: 'toBin', progress: 0, atDock: false });
+  Object.assign(w, { bin: best, x: d.x, y: d.y, state: 'toBin', progress: 0, atDock: false, path: null });
   sfx('go');
   return true;
 }
 
 // Walk towards (tx, ty) along the streets; true on arrival.
 function moveTo(w, tx, ty, dt) {
-  let step = WORKER_SPEED * dt;
-  const { dist, pts } = G.map.nav(w, { x: tx, y: ty });
-  w.moving = dist > 0.05;
-  for (const p of pts) {
-    const dx = p.x - w.x, dy = p.y - w.y, d = Math.hypot(dx, dy);
+  let step = w.speed * dt;
+  // The way there only needs working out again when the target moves.
+  if (!w.path || w.pathX !== tx || w.pathY !== ty)
+    Object.assign(w, { path: G.map.nav(w, { x: tx, y: ty }).pts, pathX: tx, pathY: ty });
+  const last = { x: w.x, y: w.y };
+  while (w.path.length) {
+    const p = w.path[0], dx = p.x - w.x, dy = p.y - w.y, d = Math.hypot(dx, dy);
     if (Math.abs(dx) > 0.2) w.face = dx < 0 ? -1 : 1;
-    if (d > step) { w.x += (dx / d) * step; w.y += (dy / d) * step; return false; }
+    if (d > step) { w.x += (dx / d) * step; w.y += (dy / d) * step; w.moving = true; return false; }
     w.x = p.x; w.y = p.y;
     step -= d;
+    w.path.shift();
   }
+  w.moving = Math.hypot(w.x - last.x, w.y - last.y) > 0.05;
   return true;
 }
 
@@ -1153,7 +1192,7 @@ function updateWorker(w, dt) {
     case 'toLorry': {                   // step 2: take it to the lorry and empty it (lorry must be stopped)
       const d = dockPoint(w.id);
       w.atDock = moveTo(w, d.x, d.y, dt);
-      if (w.atDock && stopped && (w.progress += dt) >= EMPTY_TIME) {
+      if (w.atDock && stopped && (w.progress += dt) >= w.tip) {
         w.bin.full = false;
         G.emptied++;
         w.state = 'returnBin';
@@ -1208,7 +1247,7 @@ function driveLorry(dt) {
   L.stopped = keys.space || L.s >= limit;
   if (L.stopped) return;
 
-  L.s = Math.min(L.s + LORRY_SPEED * dt, limit);
+  L.s = Math.min(L.s + L.speed * dt, limit);
   while (route.to !== 'out' && L.s >= route.total) {
     const next = nextNode();
     if (!next) break;
@@ -1237,6 +1276,7 @@ function update(dt) {
 }
 
 function endGame() {
+  if (G.level) { finishLevel(); return; }
   const total = G.bins.length;
   const pct = G.emptied / total;
   const rating = pct === 1 ? 'BIN BOSS!' : pct >= 0.75 ? 'TOP TIPPER' : pct >= 0.5 ? 'NOT RUBBISH' : 'WASTED';
@@ -1245,6 +1285,148 @@ function endGame() {
   G.result = { total, emptied: G.emptied, missed: total - G.emptied, time: G.t, rating, isBest };
   G.mode = 'over';
   sfx('end');
+}
+
+// ---------------------------------------------------------------- campaign
+// Each level: hire a lorry and crew, play the map, then get a pay slip. All the money and
+// stats are here; `python3 tests/balance.py` plays every possible team to check them.
+const LORRIES = [
+  { name: 'OLD FAITHFUL', cost: 40, speed: 24 },
+  { name: 'CITY HAULER', cost: 50, speed: 34 },
+  { name: 'TURBO TIPPER', cost: 60, speed: 46 },
+];
+// speed: walking, px/s (must stay below every lorry). range: longest walk to a bin, px.
+// tip: seconds to empty a bin.
+const CREW = [
+  { name: 'ROOKIE', cost: 8, speed: 14, range: 45, tip: 1.8 },
+  { name: 'STEADY', cost: 12, speed: 18, range: 70, tip: 1.0 },
+  { name: 'STRONG', cost: 16, speed: 18, range: 60, tip: 0.3 },
+  { name: 'SPRINTER', cost: 18, speed: 23, range: 70, tip: 1.0 },
+  { name: 'RAMBLER', cost: 18, speed: 18, range: Infinity, tip: 0.9 },
+  { name: 'VETERAN', cost: 28, speed: 23, range: 120, tip: 0.4 },
+];
+// shift: seconds before overtime starts. fine: per missed bin. overtime: per 10s started.
+const LEVELS = [
+  { map: 0, fee: 100, shift: 150, fine: 2, overtime: 5 },
+  { map: 1, fee: 150, shift: 130, fine: 3, overtime: 10 },
+  { map: 2, fee: 200, shift: 120, fine: 4, overtime: 20 },
+];
+const MAX_CREW = 4;
+const PASS_SHARE = 0.75;   // share of bins that must be emptied for the council to pay
+
+const minimumBins = total => Math.ceil(total * PASS_SHARE);
+const hireCost = team => LORRIES[team.lorry].cost + team.crew.reduce((sum, i) => sum + CREW[i].cost, 0);
+const pounds = n => (n < 0 ? '-' : '') + '£' + Math.abs(n);
+const clock = secs => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}`;
+const overtimeCost = (level, time) => Math.max(0, Math.ceil((time - level.shift) / 10)) * level.overtime;
+
+// The pay slip for a finished level.
+function settle(level, team, emptied, total, time) {
+  const passed = emptied >= minimumBins(total);
+  const slip = {
+    passed, emptied, total, time,
+    fee: passed ? level.fee : 0,
+    lorry: LORRIES[team.lorry].cost,
+    crew: hireCost(team) - LORRIES[team.lorry].cost,
+    fines: passed ? (total - emptied) * level.fine : 0,      // no fee, so nothing to deduct from
+    overtime: overtimeCost(level, time),
+  };
+  slip.profit = slip.fee - slip.lorry - slip.crew - slip.fines - slip.overtime;
+  return slip;
+}
+
+// Progress is kept in this browser. `team` is the last one hired.
+const SAVE_KEY = 'binboss-campaign';
+const newCampaign = best => ({ level: 0, savings: 0, best, team: { lorry: 0, crew: [] } });
+let campaign = loadCampaign();
+let confirmReset = false;
+
+function loadCampaign() {
+  try {
+    const c = window.BINBOSS_TEST ? null : JSON.parse(localStorage.getItem(SAVE_KEY));
+    const whole = n => Number.isInteger(n) && n >= 0;
+    if (c && whole(c.level) && c.level < LEVELS.length && whole(c.savings) && whole(c.best) &&
+        LORRIES[c.team.lorry] && Array.isArray(c.team.crew) && c.team.crew.length <= MAX_CREW &&
+        c.team.crew.every(i => CREW[i]))
+      return { level: c.level, savings: c.savings, best: c.best, team: { lorry: c.team.lorry, crew: c.team.crew } };
+  } catch (e) { /* nothing saved, or storage unavailable */ }
+  return newCampaign(0);
+}
+function saveCampaign() {
+  if (window.BINBOSS_TEST) return;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(campaign)); } catch (e) { /* play on without saving */ }
+}
+
+// The council advances the fee, so a team can cost up to savings + fee.
+const budget = () => campaign.savings + LEVELS[campaign.level].fee;
+
+function openHire() {
+  mapIndex = LEVELS[campaign.level].map;
+  G = freshState('hire');
+  const team = { lorry: campaign.team.lorry, crew: [...campaign.team.crew] };
+  G.hire = { team: hireCost(team) <= budget() ? team : { lorry: 0, crew: [] }, row: 0, note: '' };
+}
+
+// Rows of the hiring screen, top to bottom, with their y positions.
+const HIRE_ROWS = [
+  ...LORRIES.map((_, i) => ({ kind: 'lorry', i, y: 78 + 11 * i })),
+  ...CREW.map((_, i) => ({ kind: 'crew', i, y: 122 + 11 * i })),
+  { kind: 'start', y: 207 },
+];
+
+function hireMove(step) {
+  G.hire.row = (G.hire.row + step + HIRE_ROWS.length) % HIRE_ROWS.length;
+  G.hire.note = '';
+}
+
+function hireChoose() {
+  const { team } = G.hire, row = HIRE_ROWS[G.hire.row];
+  const refuse = note => { G.hire.note = note; sfx('err'); };
+  G.hire.note = '';
+  if (row.kind === 'start') {
+    if (!team.crew.length) return refuse('HIRE AT LEAST ONE WORKER FIRST');
+    return startLevel(team);
+  }
+  const next = { lorry: team.lorry, crew: [...team.crew] };
+  if (row.kind === 'lorry') next.lorry = row.i;
+  else if (team.crew.includes(row.i)) next.crew = team.crew.filter(i => i !== row.i);
+  else if (team.crew.length >= MAX_CREW) return refuse('THE LORRY ONLY SEATS FOUR');
+  else next.crew.push(row.i);
+  if (hireCost(next) > budget() && hireCost(next) > hireCost(team)) return refuse('YOU CANNOT AFFORD THAT');
+  G.hire.team = next;
+  sfx('go');
+}
+
+function startLevel(team) {
+  campaign.team = team;
+  mapIndex = LEVELS[campaign.level].map;
+  G = freshState('play', team);
+  G.level = LEVELS[campaign.level];
+}
+
+// Pay up at the end of a level. Debts are written off, so there is always a way on.
+function finishLevel() {
+  const slip = settle(G.level, G.team, G.emptied, G.bins.length, G.t);
+  slip.before = campaign.savings;
+  slip.level = campaign.level;
+  slip.after = Math.max(0, slip.before + slip.profit);
+  campaign.savings = slip.after;
+  G.slip = slip;
+  G.mode = 'payslip';
+  if (slip.passed && slip.level === LEVELS.length - 1) {     // that was the last one
+    slip.last = true;
+    slip.isBest = slip.after > campaign.best;
+    campaign = newCampaign(Math.max(campaign.best, slip.after));
+  } else if (slip.passed) campaign.level++;
+  saveCampaign();
+  sfx('end');
+}
+
+function resetCampaign() {
+  if (!confirmReset) { confirmReset = true; return; }
+  confirmReset = false;
+  campaign = newCampaign(campaign.best);
+  saveCampaign();
 }
 
 // ---------------------------------------------------------------- sound
@@ -1292,9 +1474,12 @@ function render() {
   skin.lorry();
   drawWorkers();
   ctx.restore();
-  drawHud();
+  if (G.mode === 'hire') skin.hudBar();
+  else drawHud();
   if (G.mode === 'title') drawTitle();
+  if (G.mode === 'hire') drawHire();
   if (G.mode === 'over') drawResults();
+  if (G.mode === 'payslip') drawPaySlip();
   if (G.mode === 'play' && G.ready > 0) drawBanner('READY!', C.yellow);
   if (G.mode === 'play' && G.msgT > 0) drawMessage(G.msg);
 }
@@ -1320,7 +1505,7 @@ function drawWorkers() {
     skin.worker(w);
     if (tipping) {
       skin.bin(x + Math.floor(G.t * 16) % 2, y - 10, true);
-      skin.progress(x, y, Math.min(1, w.progress / EMPTY_TIME));
+      skin.progress(x, y, Math.min(1, w.progress / w.tip));
     } else {
       skin.badge(w.id, x - 1, y - 13, false);
     }
@@ -1337,9 +1522,15 @@ function drawHud() {
   skin.hudBar();
   const total = G.bins.length;
   drawText(ctx, `BINS ${String(G.emptied).padStart(2, '0')}/${total}`, 4, 2, C.white);
-  const secs = Math.floor(G.t);
-  drawText(ctx, `TIME ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`, 64, 2, C.white);
-  drawText(ctx, `BEST ${String(G.map.best).padStart(2, '0')}`, 124, 2, C.grey);
+  if (G.level) {
+    const left = G.level.shift - G.t;
+    if (left > 0) drawText(ctx, `SHIFT ${clock(Math.ceil(left))}`, 64, 2, left < 20 ? C.orange : C.white);
+    else drawText(ctx, `OVERTIME ${pounds(overtimeCost(G.level, G.t))}`, 64, 2, C.red);
+    drawText(ctx, `LEVEL ${LEVELS.indexOf(G.level) + 1}   SAVINGS ${pounds(G.slip ? G.slip.after : campaign.savings)}`, 134, 2, C.grey);
+  } else {
+    drawText(ctx, `TIME ${clock(G.t)}`, 64, 2, C.white);
+    drawText(ctx, `BEST ${String(G.map.best).padStart(2, '0')}`, 124, 2, C.grey);
+  }
   if (G.mode === 'play') {
     // status between two indicator arrows; when waiting, the arrows show the possible turns
     const L = G.lorry;
@@ -1356,7 +1547,9 @@ function drawHud() {
     let [txt, col] = STATUS[w.state];
     if ((w.state === 'toLorry' || w.state === 'toHome') && !G.lorry.stopped) [txt, col] = ['CHASE!', C.red];
     skin.badge(w.id, x, 9, true);
-    drawText(ctx, txt, x + (skin.smooth ? 7 : 6), 9, col);
+    let tx = x + (skin.smooth ? 7 : 6);
+    if (w.name) { drawText(ctx, w.name, tx, 9, C.grey); tx += textWidth(w.name) + 4; }
+    drawText(ctx, txt, tx, 9, col);
   }
 }
 
@@ -1389,9 +1582,90 @@ function drawTitle() {
     drawText(ctx, k, 52, 94 + i * 9, C.orange);
     drawText(ctx, v, 104, 94 + i * 9, C.white);
   });
-  centreText(ctx, 'CHOOSE A MAP WITH THE ARROW KEYS', 166, C.grey);
-  centreText(ctx, `< ${G.map.name} >`, 178, C.yellow, 2);
+  centreText(ctx, `< ${onCampaign ? 'CAMPAIGN' : G.map.name} >`, 165, C.yellow, 2);
+  const started = campaign.level > 0 || campaign.savings > 0;
+  centreText(ctx, !onCampaign ? 'FREE PLAY'
+    : `LEVEL ${campaign.level + 1} OF ${LEVELS.length}   SAVINGS ${pounds(campaign.savings)}   BEST ${pounds(campaign.best)}`, 180, C.white);
+  if (onCampaign && started)
+    centreText(ctx, confirmReset ? 'PRESS N AGAIN TO LOSE THIS CAMPAIGN' : 'N: START A NEW CAMPAIGN', 190, confirmReset ? C.red : C.grey);
   if (Math.floor(performance.now() / 500) % 2) centreText(ctx, 'PRESS ENTER TO START', 203, C.green);
+}
+
+// ---- campaign screens
+// How good a value is on a bar, from 0.15 (worst on offer) to 1 (best).
+function rate(value, all) {
+  const cap = v => (v === Infinity ? 200 : v);
+  const lo = Math.min(...all.map(cap)), hi = Math.max(...all.map(cap));
+  return 0.15 + 0.85 * (cap(value) - lo) / (hi - lo);
+}
+
+function drawHire() {
+  const { team, row, note } = G.hire, level = LEVELS[campaign.level], total = G.bins.length;
+  const bar = (x, y, f) => {
+    skin.plate(x, y + 1, 44, 3, '#3a4650');
+    skin.plate(x, y + 1, 44 * f, 3, C.green);
+  };
+  skin.panel(12, 20, 296, 230);
+  centreText(ctx, `LEVEL ${campaign.level + 1}: ${G.map.name}`, 27, C.yellow, 2);
+  centreText(ctx, `FEE ${pounds(level.fee)}   BINS ${total}   SHIFT ${clock(level.shift)}`, 43, C.white);
+  centreText(ctx, `EMPTY AT LEAST ${minimumBins(total)} BINS OR THE COUNCIL WONT PAY`, 51, C.white);
+  centreText(ctx, `MISSED BINS ${pounds(level.fine)} EACH   OVERTIME ${pounds(level.overtime)} PER 10 SECONDS`, 59, C.white);
+
+  const COLS = [40, 104, 140, 196, 252];
+  const heads = (y, names) => names.forEach((n, i) => drawText(ctx, n, COLS[i], y, C.grey));
+  heads(68, ['LORRY', 'COST', 'SPEED']);
+  heads(112, ['CREW, UP TO 4', 'COST', 'WALKING', 'RANGE', 'TIPPING']);
+  HIRE_ROWS.forEach((r, n) => {
+    const here = n === row;
+    if (r.kind === 'start') {
+      skin.plate(90, r.y - 3, 140, 16, here ? '#2f7d3a' : '#33424d');
+      centreText(ctx, 'START THE SHIFT', r.y, C.white, 2);
+      return;
+    }
+    if (here) skin.plate(18, r.y - 3, 284, 11, '#3f5a6b');
+    const item = (r.kind === 'lorry' ? LORRIES : CREW)[r.i];
+    const slot = r.kind === 'crew' ? team.crew.indexOf(r.i) : -1;
+    const hired = slot >= 0 || (r.kind === 'lorry' && team.lorry === r.i);
+    if (slot >= 0) skin.badge(slot, 27, r.y, true);
+    else if (hired) drawText(ctx, '>', 27, r.y, C.green);
+    drawText(ctx, item.name, COLS[0], r.y, hired ? C.green : C.white);
+    drawText(ctx, pounds(item.cost), COLS[1], r.y, hired ? C.green : C.white);
+    if (r.kind === 'lorry') bar(COLS[2], r.y, rate(item.speed, LORRIES.map(l => l.speed)));
+    else {
+      bar(COLS[2], r.y, rate(item.speed, CREW.map(c => c.speed)));
+      bar(COLS[3], r.y, rate(item.range, CREW.map(c => c.range)));
+      bar(COLS[4], r.y, rate(-item.tip, CREW.map(c => -c.tip)));
+    }
+  });
+  const cost = hireCost(team);
+  centreText(ctx, `SAVINGS ${pounds(campaign.savings)}   HIRE ${pounds(cost)}   PROFIT IF PERFECT ${pounds(level.fee - cost)}`,
+             193, level.fee < cost ? C.orange : C.yellow);
+  centreText(ctx, note || 'UP AND DOWN: MOVE   ENTER: CHOOSE   ESC: BACK', 234, note ? C.red : C.grey);
+}
+
+function drawPaySlip() {
+  const s = G.slip;
+  skin.panel(56, 44, 208, 172);
+  centreText(ctx, s.last ? 'CAMPAIGN DONE!' : s.passed ? 'PAY SLIP' : 'NOT PAID!', 53, s.passed ? C.yellow : C.red, 2);
+  centreText(ctx, s.passed ? `LEVEL ${s.level + 1}: ${s.emptied} OF ${s.total} BINS IN ${clock(s.time)}`
+                           : `ONLY ${s.emptied} OF ${s.total} BINS, NEEDED ${minimumBins(s.total)}`, 70, C.white);
+  const rows = [
+    ['COUNCIL FEE', s.fee], ['LORRY HIRE', -s.lorry], ['CREW HIRE', -s.crew],
+    [`MISSED BINS (${s.total - s.emptied})`, -s.fines], ['OVERTIME', -s.overtime],
+    [s.profit < 0 ? 'LOSS' : 'PROFIT', s.profit], ['SAVINGS', s.after],
+  ];
+  rows.forEach(([name, n], i) => {
+    const y = 84 + i * 10 + (i > 4 ? 5 : 0);
+    const colour = i === 5 ? (n < 0 ? C.red : C.green) : i === 6 ? C.yellow : C.white;
+    const value = pounds(n === 0 ? 0 : n);
+    drawText(ctx, name, 80, y, colour);
+    drawText(ctx, value, 240 - textWidth(value), y, colour);
+  });
+  skin.plate(80, 134, 160, 1, C.grey);
+  if (s.before + s.profit < 0) centreText(ctx, 'THE REST OF THE DEBT IS WRITTEN OFF', 162, C.grey);
+  if (s.last) centreText(ctx, s.isBest ? 'YOUR BEST CAMPAIGN YET!' : `BEST CAMPAIGN ${pounds(campaign.best)}`, 176, C.yellow);
+  const next = s.last ? 'PRESS ENTER TO FINISH' : s.passed ? 'PRESS ENTER FOR THE NEXT LEVEL' : 'PRESS ENTER TO TRY AGAIN';
+  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, next, 198, C.green);
 }
 
 function drawResults() {
@@ -1417,16 +1691,31 @@ function drawResults() {
 // ---------------------------------------------------------------- input
 const DIGIT = /^(Digit|Numpad)([1-4])$/;
 addEventListener('keydown', e => {
+  if (G.mode === 'hire') {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[e.code];
+    if (step) { e.preventDefault(); hireMove(step); return; }
+    if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); if (!e.repeat) hireChoose(); return; }
+    if (e.code === 'Escape') { showCampaignTitle(); return; }
+  }
+  if (G.mode === 'payslip') {
+    if (e.code === 'Enter' && !e.repeat) { if (G.slip.last) showCampaignTitle(); else openHire(); return; }
+    if (e.code === 'Escape') { showCampaignTitle(); return; }
+  }
+  if (e.code === 'KeyN' && !e.repeat && G.mode === 'title' && onCampaign) { resetCampaign(); showCampaignTitle(); return; }
   if (e.code === 'Space') { e.preventDefault(); keys.space = true; return; }
   const m = DIGIT.exec(e.code);
   if (m) { e.preventDefault(); if (!e.repeat) dispatch(Number(m[2]) - 1); return; }
-  if (e.code === 'Enter' && G.mode !== 'play') { newGame(); return; }
+  if (e.code === 'Enter' && (G.mode === 'title' || G.mode === 'over')) {
+    if (e.repeat) return;
+    if (G.mode === 'title' && onCampaign) openHire(); else newGame();
+    return;
+  }
   if (e.code === 'Escape' && G.mode === 'over') { chooseMap(0); return; }
   if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
     e.preventDefault();
     if (e.repeat) return;
     const left = e.code === 'ArrowLeft';
-    if (G.mode === 'title') chooseMap(left ? -1 : 1);
+    if (G.mode === 'title') chooseTitle(left ? -1 : 1);
     else indicate(left ? 'left' : 'right');
     return;
   }
@@ -1434,6 +1723,13 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyM') muted = !muted;
 });
 addEventListener('keyup', e => { if (e.code === 'Space') keys.space = false; });
+canvas.addEventListener('pointerdown', e => {
+  if (G.mode !== 'hire') return;
+  const box = canvas.getBoundingClientRect();
+  const y = (e.clientY - box.top - canvas.clientTop) * H / canvas.clientHeight;
+  const row = HIRE_ROWS.findIndex(r => y >= r.y - 3 && y < r.y + (r.kind === 'start' ? 13 : 8));
+  if (row >= 0) { G.hire.row = row; hireChoose(); }
+});
 addEventListener('blur', () => { keys.space = false; });
 
 // ---------------------------------------------------------------- scaling & loop
@@ -1448,11 +1744,13 @@ function fit() {
   canvas.style.height = `${H * scale}px`;
 }
 
-G = freshState('title');
+showCampaignTitle();
 
 // Hooks for tests and for poking at the game from the console.
 window.BinBoss = {
-  get G() { return G; }, keys, MAPS, chooseMap, indicate, newGame, update, dispatch, dockPoint, render,
+  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, waysOn, nearestBin, settle, minimumBins, hireCost, freshState,
+  get campaign() { return campaign; }, set campaign(c) { campaign = c; }, set G(g) { G = g; },
+  showCampaignTitle, openHire, startLevel, chooseMap, indicate, newGame, update, dispatch, dockPoint, render,
   setSkin: name => setSkin(name === 'classic' ? classic : modern),
   consts: { LORRY_SPEED, WORKER_SPEED, EMPTY_TIME, STEP },
 };

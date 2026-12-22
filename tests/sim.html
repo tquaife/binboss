@@ -182,6 +182,77 @@ try {
     const d0 = { x: G.map.nodes.in[0], y: G.map.nodes.in[1] };
     ok(G.bins.every(b => { const r = G.map.nav(d0, b); return r.dist < 1000 && onStreet(b) && r.pts.every(onStreet); }), `${G.map.name}: every bin can be reached`);
   }
+  // ---- campaign
+  const { LORRIES, CREW, LEVELS } = B, fresh = { level: 0, savings: 0, best: 0, team: { lorry: 0, crew: [] } };
+  ok(Math.max(...CREW.map(c => c.speed)) < Math.min(...LORRIES.map(l => l.speed)), 'every lorry is faster than every worker');
+  ok(LEVELS.every(l => B.hireCost({ lorry: 0, crew: [0] }) < l.fee), 'the cheapest team is always affordable, even with no savings');
+  const key = code => dispatchEvent(new KeyboardEvent('keydown', { code, cancelable: true }));
+  const goTo = n => { while (B.G.hire.row !== n) key('ArrowDown'); };
+  B.campaign = { ...fresh }; B.showCampaignTitle();
+  snap('Title screen, campaign');
+  key('Enter');
+  ok(B.G.mode === 'hire' && B.G.map === B.MAPS[LEVELS[0].map], 'campaign opens the hiring screen');
+  goTo(9); key('Enter');
+  ok(B.G.mode === 'hire' && B.G.hire.note !== '', 'cannot start without a crew');
+  goTo(2); key('Enter'); goTo(8); key('Enter'); goTo(7); key('Enter');
+  ok(B.hireCost(B.G.hire.team) <= 100 && B.G.hire.team.crew.length === 1 && B.G.hire.note !== '', 'cannot spend more than savings plus fee');
+  goTo(8); key('Enter'); goTo(0); key('Enter'); goTo(3); key('Enter'); goTo(5); key('Enter');
+  ok(B.G.hire.team.lorry === 0 && B.G.hire.team.crew.join() === '0,2', 'crew can be hired and dropped again');
+  snap('Hiring screen');
+  B.setSkin('classic'); snap('Hiring screen, classic'); B.setSkin('modern');
+  goTo(9); key('Enter'); G = B.G; B.keys.space = false;
+  ok(G.mode === 'play' && G.workers.length === 2 && G.lorry.speed === LORRIES[0].speed, 'the level starts with the hired team');
+  run(3); B.keys.space = true; step();
+  ok(B.dispatch(3) === false, 'cannot send a worker who was not hired');
+  const near0 = B.nearestBin(0).dist;
+  G.workers[0].range = near0 - 1;
+  ok(B.dispatch(0) === false && G.workers[0].state === 'aboard', 'a bin out of range is refused');
+  G.workers[0].range = near0 + 1;
+  ok(B.dispatch(0), 'a bin in range is accepted');
+  B.dispatch(1); snap('Campaign level');
+  const strong = G.workers[1];
+  runUntil(() => strong.atDock && strong.state === 'toLorry');
+  const t0 = G.t; runUntil(() => strong.state === 'returnBin');
+  ok(Math.abs(G.t - t0 - CREW[2].tip) < 0.05, 'tipping takes as long as the worker\'s own stat says');
+  B.keys.space = false; G.workers[0].range = 1;
+  run(5);
+  ok(runUntil(() => { B.keys.space = G.lorry.s % 60 > 50 && G.workers.some(w => w.state !== 'aboard'); return G.workers.every(w => w.state === 'aboard'); }, 60),
+     'crew come back however far the lorry has gone');
+  B.keys.space = false; runUntil(() => G.mode !== 'play', 60);
+  ok(G.mode === 'payslip' && !G.slip.passed && G.slip.fee === 0 && B.campaign.level === 0 && B.campaign.savings === 0,
+     'too few bins: no fee, same level again, savings never below zero');
+  snap('Not paid');
+  // finish levels with a chosen number of bins already emptied
+  const finish = (team, missed, time) => {
+    B.startLevel(team); G = B.G;
+    G.bins.forEach((b, i) => { b.full = i < missed; }); G.emptied = G.bins.length - missed;
+    G.t = time - 200;
+    const route = G.route; let guard = 0;
+    while (G.mode === 'play' && guard++ < 60 * 200) {
+      const ways = B.waysOn(G.map, route.from, route.to);
+      G.lorry.indicator = ways.straight ? null : ways.left ? 'left' : 'right';
+      step();
+    }
+    return G.slip;
+  };
+  const cheap = { lorry: 0, crew: [0, 1] };
+  let slip = finish(cheap, 2, 200);
+  ok(slip.passed && slip.profit === 100 - 60 - 4 && slip.overtime === 0 && B.campaign.savings === 36, 'pay slip: fee less hire and missed bins, saved');
+  snap('Pay slip');
+  key('Enter');
+  ok(B.G.mode === 'hire' && B.campaign.level === 1 && B.G.hire.team.crew.join() === '0,1', 'next level, with the last team suggested');
+  ok(B.settle(LEVELS[1], cheap, 33, 33, 130).overtime === 0 && B.settle(LEVELS[1], cheap, 33, 33, 131).overtime === 10
+     && B.settle(LEVELS[1], cheap, 33, 33, 141).overtime === 20, 'overtime is charged per 10 seconds started');
+  ok(B.settle(LEVELS[0], cheap, 15, 20, 1).passed && !B.settle(LEVELS[0], cheap, 14, 20, 1).passed, 'three quarters of the bins is enough, fewer is not');
+  finish(cheap, 0, 0);
+  ok(B.campaign.level === 2, 'on to level 3');
+  slip = finish(cheap, 0, 0);
+  ok(slip.last && slip.after === 36 + 90 + 140 && B.campaign.best === slip.after && B.campaign.level === 0 && B.campaign.savings === 0,
+     'last level ends the campaign and records the best');
+  snap('Campaign done');
+  key('Enter');
+  ok(B.G.mode === 'title', 'then back to the title');
+
   // ---- keyboard
   const press = code => dispatchEvent(new KeyboardEvent('keydown', { code, cancelable: true }));
   B.chooseMap(1 - B.MAPS.indexOf(B.G.map)); B.keys.space = false;

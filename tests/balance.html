@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<meta charset="utf-8"><title>Bin Boss balance bot</title>
+<canvas id="game"></canvas>
+<script>window.BINBOSS_TEST = true;</script>
+<script src="../game.js"></script>
+<script>
+// Plays one campaign level with every possible team and prints the results as JSON.
+// Run through tests/balance.py. ?level=0&part=0&parts=4 plays a share of the teams.
+const B = window.BinBoss, q = new URLSearchParams(location.search);
+const levelNo = +q.get('level'), part = +(q.get('part') || 0), parts = +(q.get('parts') || 1);
+const level = B.LEVELS[levelNo], DT = 1 / 10;
+// The bot reacts instantly, so its times are stretched to be nearer a person's.
+const PACE = 1.3;
+
+// Ways round each map worth trying: everything, and short cuts for crew who walk far.
+const ROUTES = [
+  ['in a b out'],
+  ['in a a2 c2 c b b2 d2 d out', 'in a b b2 d2 d c c2 a2 a b c d out', 'in a b c d out'],
+  ['in a3 a2 a1 b1 b2 b3 c3 c2 c1 out', 'in a3 b3 c3 c2 b2 a2 a1 b1 c1 out',
+   'in a3 a2 b2 b3 c3 c2 c1 out', 'in a3 a2 a1 b1 c1 out'],
+][level.map].map(r => r.split(' '));
+// Habits: stop every `gap` px if there is a bin within `reach`; `rush` drives on while
+// crew are still out, instead of waiting for them.
+const HABITS = [[45, 45, true], [70, 60, true], [110, 90, true], [160, 400, true], [70, 60, false]]
+  .map(([gap, reach, rush]) => ({ gap, reach, rush }));
+
+function play(team, route, { gap, reach, rush }) {
+  const G = B.freshState('play', team);
+  B.G = G;                       // G.level stays null, so the campaign itself isn't touched
+  let nextStop = gap / 2, parked = false, seen = '', moreAt = '', more = false;
+  const moreHere = () => {
+    const now = G.lorry.s + ':' + G.bins.filter(b => b.full && !b.claimedBy).length;
+    if (now !== moreAt) { moreAt = now; more = B.nearestBin(0).dist <= reach; }
+    return more;
+  };
+  while (G.mode === 'play' && G.t < 400) {
+    const at = G.route.segs.length, want = route[at + 1];
+    if (want) {
+      const ways = B.waysOn(G.map, route[at - 1], route[at]);
+      G.lorry.indicator = ['left', 'right'].find(k => ways[k] === want) || null;
+    }
+    const target = w => {
+      if (w.state !== 'aboard') return false;
+      return B.nearestBin(w.id).dist <= Math.min(reach, w.range);
+    };
+    if (!parked && G.lorry.s >= nextStop) {
+      nextStop = G.lorry.s + gap;
+      parked = G.workers.some(w => w.state !== 'aboard') || G.workers.some(target);
+    }
+    B.keys.space = parked;
+    if (parked || G.lorry.stopped) {
+      // only look for work again when something has changed: the search is the slow part
+      const now = G.lorry.s + G.workers.map(w => w.state).join();
+      let sent = false;
+      if (now !== seen) {
+        seen = now;
+        for (const w of G.workers) if (target(w)) sent = B.dispatch(w.id) || sent;
+      }
+      if (parked && !sent) {
+        const out = G.workers.filter(w => w.state !== 'aboard'), dock = B.dockPoint(0);
+        const near = w => (w.state === 'toLorry' || w.state === 'toHome') && Math.hypot(w.x - dock.x, w.y - dock.y) < 40;
+        // when rushing with everyone out, stay while there is still more to fetch here
+        const busy = () => out.some(near) || (out.length === G.workers.length && moreHere());
+        if (!out.length || (rush && !busy())) parked = false;
+      }
+    }
+    B.update(DT);
+  }
+  return { emptied: G.emptied, time: G.t };
+}
+
+B.campaign = { ...B.campaign, level: levelNo };
+B.openHire();
+const total = B.G.bins.length, rows = [];
+let n = 0;
+for (let mask = 1; mask < 1 << B.CREW.length; mask++) {
+  const crew = B.CREW.map((_, i) => i).filter(i => mask & (1 << i));
+  if (crew.length > 4) continue;
+  for (let lorry = 0; lorry < B.LORRIES.length; lorry++) {
+    if (n++ % parts !== part) continue;
+    if (q.get('only') && rows.length >= +q.get('only')) continue;
+    const team = { lorry, crew }, runs = [];
+    for (const [r, route] of ROUTES.entries()) for (const h of HABITS) {
+      const run = play(team, route, h), { emptied } = run, time = run.time * PACE;
+      const slip = B.settle(level, team, emptied, total, time);
+      runs.push({ profit: slip.profit, emptied, time: Math.round(time), route: r, ...h });
+    }
+    runs.sort((a, b) => b.profit - a.profit);
+    rows.push({ lorry, crew, cost: B.hireCost(team), total, runs });
+  }
+}
+const pre = document.createElement('pre');
+pre.id = 'out';
+pre.textContent = JSON.stringify({ level, lorries: B.LORRIES, crew: B.CREW.map(c => ({ ...c, range: Math.min(c.range, 999) })), rows });
+document.body.replaceChildren(pre);
+</script>
