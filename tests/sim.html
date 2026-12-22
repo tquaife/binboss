@@ -191,6 +191,12 @@ try {
   ok(B.G.mode === 'title' && B.G.map !== m0, 'arrow key changes the map on the title screen');
   press('ArrowLeft');
   ok(B.G.map === m0, 'other arrow key changes it back');
+  const cv = document.getElementById('game'), modernWidth = cv.width;
+  press('KeyG');
+  ok(modernWidth > 320 && cv.width === 320 && cv.className === 'classic', 'hidden G key switches to the classic graphics');
+  snap('Title screen, classic');
+  press('KeyG');
+  ok(cv.width > 320 && cv.className === '', 'G again goes back to the modern graphics');
   press('Enter'); G = B.G;
   press('ArrowLeft');
   ok(G.mode === 'play' && G.map === m0 && G.lorry.indicator === 'left', 'in play, the arrow key works the indicator');

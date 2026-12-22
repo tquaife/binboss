@@ -1,5 +1,6 @@
 // Bin Boss: retro bin-lorry arcade game.
 // Logical resolution 320x256: a 16px HUD strip on top of a 320x240 map.
+// Two skins draw the same game: `modern` (the default) and the original 8-bit `classic`.
 (() => {
 'use strict';
 
@@ -67,14 +68,8 @@ const MAPS = [
     // centre-line dashes: [x, y, length], none in the corner squares
     dashesDown: [[64, 76, 124], [256, 76, 124]],
     dashesAcross: [[84, 56, 152]],
-    drawMarkings(g) {
-      drawText(g, 'IN', 61, 226, C.dash);
-      drawText(g, 'OUT', 251, 226, C.dash);
-      rect(g, 63, 210, 2, 8, C.dash);                                          // up arrow (in)
-      for (let i = 0; i < 3; i++) rect(g, 63 - i, 208 + i, 2 + 2 * i, 1, C.dash);
-      rect(g, 255, 208, 2, 8, C.dash);                                         // down arrow (out)
-      for (let i = 0; i < 3; i++) rect(g, 255 - i, 218 - i, 2 + 2 * i, 1, C.dash);
-    },
+    signs: [['IN', 61, 226], ['OUT', 251, 226]],
+    arrows: [[63, 208, 'up'], [255, 208, 'down']],
     ponds: [[144, 152, 32, 20]],
     trees: [[134, 124], [186, 122], [132, 196], [190, 202], [160, 224], [136, 226],
             [184, 228], [20, 52], [300, 58], [22, 70], [160, 126]],
@@ -117,14 +112,8 @@ const MAPS = [
     dashesDown: [[64, 58, 42], [208, 58, 42], [112, 142, 42], [256, 142, 42]],
     dashesAcross: [[34, 120, 14], [82, 120, 14], [130, 120, 62], [226, 120, 14], [274, 120, 14],
                    [82, 40, 110], [130, 200, 110]],
-    drawMarkings(g) {
-      drawText(g, 'IN', 6, 118, C.dash);
-      drawText(g, 'OUT', 304, 118, C.dash);
-      for (const x of [18, 290]) {                                             // right arrows
-        rect(g, x, 119, 8, 2, C.dash);
-        for (let i = 0; i < 3; i++) rect(g, x + 9 - i, 119 - i, 1, 2 + 2 * i, C.dash);
-      }
-    },
+    signs: [['IN', 6, 118], ['OUT', 304, 118]],
+    arrows: [[18, 119, 'right'], [290, 119, 'right']],
     ponds: [[268, 24, 36, 22], [12, 184, 38, 24]],
     trees: [[260, 14], [312, 18], [262, 58], [286, 62], [310, 56], [10, 12], [32, 16], [10, 46], [8, 74],
             [10, 170], [34, 172], [58, 180], [64, 214], [82, 228], [40, 226], [14, 224],
@@ -163,14 +152,8 @@ const MAPS = [
     },
     dashesDown: [[64, 58, 42], [160, 58, 42], [256, 58, 42], [64, 142, 42], [160, 142, 42], [256, 142, 42]],
     dashesAcross: [[82, 40, 58], [178, 40, 58], [82, 120, 58], [178, 120, 58], [82, 200, 58], [178, 200, 58]],
-    drawMarkings(g) {
-      drawText(g, 'IN', 61, 231, C.dash);
-      drawText(g, 'OUT', 251, 17, C.dash);
-      for (const [x, y] of [[63, 218], [255, 4]]) {                            // up arrows
-        rect(g, x, y + 2, 2, 8, C.dash);
-        for (let i = 0; i < 3; i++) rect(g, x - i, y + i, 2 + 2 * i, 1, C.dash);
-      }
-    },
+    signs: [['IN', 61, 231], ['OUT', 251, 17]],
+    arrows: [[63, 218, 'up'], [255, 4, 'up']],
     ponds: [[191, 69, 34, 22]],
     trees: [[184, 64], [232, 64], [184, 96], [232, 96], [208, 63], [208, 96],
             [10, 14], [30, 14], [8, 60], [10, 100], [8, 146], [12, 180], [8, 220],
@@ -180,7 +163,7 @@ const MAPS = [
 let mapIndex = 0;
 
 function buildMap(def) {
-  const m = { ...def, best: 0, houses: [], links: {}, background: null };
+  const m = { ...def, best: 0, houses: [], links: {}, backgrounds: {} };
   for (const n in m.nodes) m.links[n] = [];
   for (const road of m.roads) {
     const [p, q] = road.split(' ');
@@ -234,12 +217,23 @@ function waysOn(m, from, node) {
   return ways;
 }
 
+// Inside corners of a set of joined rectangles: points where exactly one of the four
+// quadrants around them is off the street. (ox, oy) points into that quadrant.
+function insideCorners(rects) {
+  const inside = (x, y) => rects.some(r => x > r[0] && x < r[2] && y > r[1] && y < r[3]);
+  const corners = [];
+  const xs = new Set(rects.flatMap(r => [r[0], r[2]])), ys = new Set(rects.flatMap(r => [r[1], r[3]]));
+  for (const x of xs) for (const y of ys) {
+    const off = [[-1, -1], [1, -1], [-1, 1], [1, 1]].filter(([i, j]) => !inside(x + i, y + j));
+    if (off.length === 1) corners.push({ x, y, ox: off[0][0], oy: off[0][1] });
+  }
+  return corners;
+}
+
 // ---------------------------------------------------------------- walking routes
 // Crew can walk anywhere on the roads and pavements. The shortest walk is either a
 // straight line or bends only at the inside corners of the streets.
 function buildNav(rects) {
-  const inside = (x, y) => rects.some(r => x > r[0] && x < r[2] && y > r[1] && y < r[3]);
-
   // Is the straight line from a to b entirely on the streets?
   function clear(a, b) {
     const E = 0.01, spans = [];
@@ -258,14 +252,8 @@ function buildNav(rects) {
     return spans.length > 0 && spans[0][0] <= 0 && reach >= 1;
   }
 
-  // Inside corners: exactly one of the four quadrants around the point is off the street.
-  // The turning point sits 2px out from the corner so crew don't brush the gardens.
-  const corners = [];
-  const xs = new Set(rects.flatMap(r => [r[0], r[2]])), ys = new Set(rects.flatMap(r => [r[1], r[3]]));
-  for (const x of xs) for (const y of ys) {
-    const off = [[-1, -1], [1, -1], [-1, 1], [1, 1]].filter(([i, j]) => !inside(x + i, y + j));
-    if (off.length === 1) corners.push({ x: x - 2 * off[0][0], y: y - 2 * off[0][1] });
-  }
+  // The turning points sit 2px out from the inside corners so crew don't brush the gardens.
+  const corners = insideCorners(rects).map(c => ({ x: c.x - 2 * c.ox, y: c.y - 2 * c.oy }));
 
   // All-pairs shortest walks between corners (Floyd-Warshall).
   const n = corners.length, D = [], via = [];
@@ -352,16 +340,26 @@ const FONT = {};
 
 const glyphOf = ch => FONT[ch] || FONT['?'];
 
+// Text goes through the current skin; positions and heights are the same in both.
 function textWidth(str, scale = 1) {
+  str = String(str).toUpperCase();
+  return skin.textWidth(str, scale);
+}
+
+function drawText(g, str, x, y, colour, scale = 1, shadow = null) {
+  str = String(str).toUpperCase();
+  if (shadow) skin.text(g, str, x + scale, y + scale, shadow, scale);
+  skin.text(g, str, x, y, colour, scale);
+}
+
+function bitmapWidth(str, scale = 1) {
   let w = 0;
-  for (const ch of String(str).toUpperCase()) w += glyphOf(ch)[0].length + 1;
+  for (const ch of str) w += glyphOf(ch)[0].length + 1;
   return Math.max(0, w - 1) * scale;
 }
 
-function drawText(ctx, str, x, y, colour, scale = 1, shadow = null) {
-  if (shadow) drawText(ctx, str, x + scale, y + scale, shadow, scale);
+function bitmapText(ctx, str, x, y, colour, scale) {
   ctx.fillStyle = colour;
-  str = String(str).toUpperCase();
   let cx = 0;
   for (const ch of str) {
     const glyph = glyphOf(ch);
@@ -373,7 +371,7 @@ function drawText(ctx, str, x, y, colour, scale = 1, shadow = null) {
 }
 
 function centreText(ctx, str, cy, colour, scale = 1, shadow = null) {
-  drawText(ctx, str, Math.round((W - textWidth(str, scale)) / 2), cy, colour, scale, shadow);
+  drawText(ctx, str, skin.snap((W - textWidth(str, scale)) / 2), cy, colour, scale, shadow);
 }
 
 // ---------------------------------------------------------------- sprites
@@ -396,7 +394,7 @@ function drawSprite(ctx, rows, x, y, pal) {
 
 function rect(ctx, x, y, w, h, colour) { ctx.fillStyle = colour; ctx.fillRect(x, y, w, h); }
 
-// ---------------------------------------------------------------- static background
+// ---------------------------------------------------------------- classic skin
 function renderBackground(m) {
   const cv = document.createElement('canvas');
   cv.width = W; cv.height = MAP_H;
@@ -420,8 +418,16 @@ function renderBackground(m) {
 
   for (const [x, y, len] of m.dashesDown) for (let i = 0; i < len; i += 8) rect(g, x - 1, y + i, 2, 4, C.dash);
   for (const [x, y, len] of m.dashesAcross) for (let i = 0; i < len; i += 8) rect(g, x + i, y - 1, 4, 2, C.dash);
-  drawGiveWayLines(g, m);
-  m.drawMarkings(g);
+  for (const [x, y] of giveWayMarks(m)) rect(g, x, y, 2, 2, C.dash);
+  for (const [txt, x, y] of m.signs) drawText(g, txt, x, y, C.dash);
+  for (const [x, y, way] of m.arrows) {
+    if (way === 'right') rect(g, x, y, 8, 2, C.dash);
+    else rect(g, x, way === 'up' ? y + 2 : y, 2, 8, C.dash);
+    for (let i = 0; i < 3; i++) {
+      if (way === 'right') rect(g, x + 9 - i, y - i, 1, 2 + 2 * i, C.dash);
+      else rect(g, x - i, way === 'up' ? y + i : y + 10 - i, 2 + 2 * i, 1, C.dash);
+    }
+  }
 
   for (const [x, y, w, h] of m.ponds) {
     rect(g, x - 1, y - 1, w + 2, h + 2, C.treeDark);
@@ -433,8 +439,10 @@ function renderBackground(m) {
   return cv;
 }
 
-// A dotted line across the driver's side wherever the lorry can't go straight on.
-function drawGiveWayLines(g, m) {
+// The dotted line across the driver's side wherever the lorry can't go straight on:
+// top-left corners of 2x2 marks.
+function giveWayMarks(m) {
+  const marks = [];
   for (const node in m.nodes) {
     if (!isJunction(m, node)) continue;
     for (const from of m.links[node]) {
@@ -442,10 +450,11 @@ function drawGiveWayLines(g, m) {
       const h = heading(m, from, node), [x, y] = m.nodes[node], back = m.roadHalf + 2;
       for (let i = 1; i < m.roadHalf; i += 3) {
         const side = i + 1;      // to the driver's left, which is (dy, -dx)
-        rect(g, x - h.dx * back + h.dy * side - 1, y - h.dy * back - h.dx * side - 1, 2, 2, C.dash);
+        marks.push([x - h.dx * back + h.dy * side - 1, y - h.dy * back - h.dx * side - 1]);
       }
     }
   }
+  return marks;
 }
 
 function drawTree(g, x, y) {
@@ -487,6 +496,560 @@ function drawHouse(g, h) {
   if (face === 'left') rect(g, x, cy - 2, 1, 4, C.door);
   if (face === 'down') rect(g, cx - 2, y + hh - 1, 4, 1, C.door);
   if (face === 'up') rect(g, cx - 2, y, 4, 1, C.door);
+}
+
+const blinkOn = () => Math.floor(G.t * 5) % 2 === 0;
+
+function drawClassicLorry() {
+  const p = G.route.pointAt(G.lorry.s);
+  ctx.save();
+  ctx.translate(Math.round(p.x), Math.round(p.y));
+  ctx.rotate(Math.atan2(p.dy, p.dx));
+  // drawn facing +x, 26 long and 14 wide
+  rect(ctx, -10, -8, 4, 16, '#111'); rect(ctx, 8, -8, 3, 16, '#111');    // wheels
+  rect(ctx, -13, -7, 18, 14, '#1d5e20');                                  // body outline
+  rect(ctx, -12, -6, 16, 12, '#3a9d3a');                                  // body
+  for (let i = -10; i < 4; i += 3) rect(ctx, i, -6, 1, 12, '#2f8a2f');    // ribs
+  rect(ctx, -12, -2, 16, 1, '#ffd54f');                                   // stripe
+  rect(ctx, -13, -6, 3, 12, '#555'); rect(ctx, -13, -5, 2, 10, '#333');   // rear hopper
+  rect(ctx, 5, -6, 1, 12, '#222');                                        // gap
+  rect(ctx, 6, -6, 7, 12, '#e8e8e8'); rect(ctx, 6, -6, 7, 1, '#bbb');     // cab
+  rect(ctx, 10, -5, 2, 10, '#7fc8ff');                                    // windscreen
+  const flashOn = G.lorry.stopped && G.mode === 'play' && Math.floor(G.t * 4) % 2 === 0;
+  rect(ctx, 7, -1, 2, 2, flashOn ? '#ffb300' : '#8a5a00');                // beacon
+  if (G.lorry.indicator && blinkOn()) {                                   // indicators, front and rear
+    const y = G.lorry.indicator === 'left' ? -9 : 6;
+    for (const x of [10, -14]) { rect(ctx, x, y, 4, 3, '#ff9100'); rect(ctx, x + 1, y + 1, 2, 1, '#fff3c4'); }
+  }
+  ctx.restore();
+}
+
+const classic = {
+  smooth: false,
+  snap: Math.round,
+  background: renderBackground,
+  lorry: drawClassicLorry,
+  bin(x, y, full) { drawSprite(ctx, full ? BIN_FULL : BIN_EMPTY, Math.round(x) - 3, Math.round(y) - 4, BIN_PAL); },
+  worker(w) {
+    const frame = w.moving && Math.floor(G.t * 8) % 2 ? WORKER_B : WORKER_A;
+    const pal = { H: CREW_COLOURS[w.id], S: '#f1c27d', O: '#ff8f00', Y: '#fff59d', D: '#263238', K: '#111' };
+    drawSprite(ctx, frame, Math.round(w.x) - 2, Math.round(w.y) - 6, pal);
+  },
+  badge(id, x, y, onHud) {
+    drawText(ctx, String(id + 1), Math.round(x), Math.round(y), CREW_COLOURS[id], 1, onHud ? null : C.black);
+  },
+  progress(x, y, f) {
+    x = Math.round(x); y = Math.round(y);
+    rect(ctx, x - 6, y - 18, 12, 3, C.black);
+    rect(ctx, x - 5, y - 17, Math.round(10 * f), 1, C.orange);
+  },
+  hudBar() { rect(ctx, 0, 0, W, HUD_H, C.hud); rect(ctx, 0, HUD_H - 1, W, 1, '#333'); },
+  panel(x, y, w, h) {
+    rect(ctx, x, y, w, h, C.white);
+    rect(ctx, x + 1, y + 1, w - 2, h - 2, C.black);
+    rect(ctx, x + 2, y + 2, w - 4, h - 4, '#1b1b2a');
+  },
+  textWidth: bitmapWidth,
+  text: bitmapText,
+};
+
+// ---------------------------------------------------------------- modern skin
+// Drawn with smooth shapes in the same 320x256 units, on a canvas `res` times larger.
+// Light comes from the top left; shadows fall to the bottom right.
+const modern = (() => {
+  const FONT_STACK = '"Trebuchet MS", "Segoe UI", system-ui, sans-serif';
+  const ROOF_COLOURS = ['#c4573a', '#a8443a', '#d08347', '#6f7f90', '#4f5b69', '#8a6248', '#9a8f7c', '#5f7a72'];
+  const FLOWERS = ['#ff7aa2', '#ffd84d', '#ffffff', '#c58bff', '#ff8a4c'];
+
+  // Lighten (f > 0) or darken (f < 0) a #rrggbb colour.
+  function tint(hex, f) {
+    const to = f > 0 ? 255 : 0, k = Math.min(1, Math.abs(f)), n = parseInt(hex.slice(1), 16);
+    const ch = shift => { const v = (n >> shift) & 255; return Math.round(v + (to - v) * k); };
+    return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+  }
+  function lin(g, x0, y0, x1, y1, ...colours) {
+    const gr = g.createLinearGradient(x0, y0, x1, y1);
+    colours.forEach((c, i) => gr.addColorStop(i / (colours.length - 1), c));
+    return gr;
+  }
+  function rad(g, x, y, r, ...colours) {
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    colours.forEach((c, i) => gr.addColorStop(i / (colours.length - 1), c));
+    return gr;
+  }
+  function box(g, x, y, w, h, r, fill) {
+    g.beginPath(); g.roundRect(x, y, w, h, r); g.fillStyle = fill; g.fill();
+  }
+  function oval(g, x, y, rx, ry, fill) {
+    g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); g.fillStyle = fill; g.fill();
+  }
+  const disc = (g, x, y, r, fill) => oval(g, x, y, r, r, fill);
+  function trace(g, pts) {
+    g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath();
+  }
+  // Run `draw` with a soft shadow. Shadow offsets ignore rotation, so the light stays put.
+  function shadowed(g, size, draw) {
+    g.save();
+    g.shadowColor = 'rgba(12,28,16,0.5)';
+    g.shadowOffsetX = g.shadowOffsetY = size * res;
+    g.shadowBlur = size * res;
+    draw();
+    g.restore();
+  }
+  function layer(draw) {
+    const cv = document.createElement('canvas');
+    cv.width = W * res; cv.height = MAP_H * res;
+    const g = cv.getContext('2d');
+    g.scale(res, res);
+    draw(g);
+    return cv;
+  }
+
+  // ---- streets
+  // Fill a set of joined road rectangles, rounding the outside corners (radius `outer`) and
+  // the inside ones (radius `inner`). `grow` pushes the whole outline outwards.
+  function fillStreets(g, rects, grow, outer, inner, fill) {
+    g.fillStyle = fill;
+    g.beginPath();
+    for (const [x0, y0, x1, y1] of rects)
+      g.roundRect(x0 - grow, y0 - grow, x1 - x0 + 2 * grow, y1 - y0 + 2 * grow, outer + grow);
+    g.fill();
+    for (const { x, y, ox, oy } of insideCorners(rects)) {
+      const cx = x + ox * grow, cy = y + oy * grow, r = inner - grow;
+      g.beginPath();
+      g.moveTo(cx - ox, cy - oy);
+      g.lineTo(cx + ox * r, cy - oy);
+      g.lineTo(cx + ox * r, cy);
+      g.arcTo(cx, cy, cx, cy + oy * r, r);
+      g.lineTo(cx - ox, cy + oy * r);
+      g.closePath();
+      g.fill();
+    }
+  }
+
+  function pavementLayer(m) {
+    return layer(g => {
+      const r = rng(5);
+      fillStreets(g, m.bandRects, 0, 14, 5, '#a9a59d');
+      fillStreets(g, m.bandRects, -0.5, 14, 5, '#cbc7be');
+      g.globalCompositeOperation = 'source-atop';
+      for (let y = 0; y < MAP_H; y += 4) for (let x = 0; x < W; x += 4) {
+        const v = r();
+        g.fillStyle = v < 0.5 ? `rgba(80,70,60,${v * 0.16})` : `rgba(255,255,255,${(v - 0.5) * 0.3})`;
+        g.fillRect(x, y, 4, 4);
+      }
+      g.fillStyle = 'rgba(95,88,78,0.28)';
+      for (let x = 0; x < W; x += 4) g.fillRect(x, 0, 0.25, MAP_H);
+      for (let y = 0; y < MAP_H; y += 4) g.fillRect(0, y, W, 0.25);
+    });
+  }
+
+  function roadLayer(m) {
+    return layer(g => {
+      const r = rng(9);
+      fillStreets(g, m.roadRects, 1, 8, 7, '#e4e1d9');         // kerb stones
+      fillStreets(g, m.roadRects, 0, 8, 7, '#34363c');         // gutter
+      fillStreets(g, m.roadRects, -0.9, 8, 7, '#53565e');      // tarmac
+      g.globalCompositeOperation = 'source-atop';
+      const inner = (x, y) => m.roadRects.some(b => x > b[0] + 2 && x < b[2] - 2 && y > b[1] + 2 && y < b[3] - 2);
+      for (let i = 0; i < 9000; i++) {
+        const x = r() * W, y = r() * MAP_H, v = r();
+        if (!inner(x, y)) continue;
+        g.fillStyle = v < 0.5 ? 'rgba(20,22,26,0.22)' : 'rgba(255,255,255,0.10)';
+        g.fillRect(x, y, 0.45, 0.45);
+      }
+      for (let i = 0; i < 60; i++) {                           // repairs and drain covers
+        const x = r() * W, y = r() * MAP_H, w = 4 + r() * 7, h = 3 + r() * 4, v = r();
+        if (!inner(x, y) || !inner(x + w, y + h)) continue;
+        if (v < 0.6) box(g, x, y, w, h, 0.8, 'rgba(30,32,38,0.25)');
+        else {
+          disc(g, x, y, 1.7, '#3a3c42'); disc(g, x, y, 1.35, '#6a6d74');
+          for (let k = -1; k <= 1; k++) g.fillStyle = '#44474d', g.fillRect(x - 0.9, y + k * 0.7 - 0.12, 1.8, 0.25);
+        }
+      }
+    });
+  }
+
+  function drawMarkings(g, m) {
+    const paint = 'rgba(246,244,236,0.88)';
+    for (const [x, y, len] of m.dashesDown) for (let i = 0; i < len; i += 8) box(g, x - 0.6, y + i, 1.2, 4.4, 0.4, paint);
+    for (const [x, y, len] of m.dashesAcross) for (let i = 0; i < len; i += 8) box(g, x + i, y - 0.6, 4.4, 1.2, 0.4, paint);
+    for (const [x, y] of giveWayMarks(m)) box(g, x + 0.1, y + 0.1, 1.8, 1.8, 0.4, paint);
+    for (const [txt, x, y] of m.signs) drawText(g, txt, x, y, paint);
+    for (const [x, y, way] of m.arrows) {
+      g.save();
+      if (way === 'up') g.translate(x + 1, y);
+      if (way === 'down') { g.translate(x + 1, y + 11); g.rotate(Math.PI); }
+      if (way === 'right') { g.translate(x + 10, y + 1); g.rotate(Math.PI / 2); }
+      g.fillStyle = paint;
+      trace(g, [[0, 0], [3, 4], [0.7, 4], [0.7, 10], [-0.7, 10], [-0.7, 4], [-3, 4]]);
+      g.fill();
+      g.restore();
+    }
+  }
+
+  // ---- scenery
+  function drawGrass(g) {
+    const r = rng(42);
+    g.fillStyle = lin(g, 0, 0, W, MAP_H, '#7dbb58', '#62a549');
+    g.fillRect(0, 0, W, MAP_H);
+    for (let i = 0; i < 90; i++) {
+      const x = r() * W, y = r() * MAP_H, s = 10 + r() * 22;
+      disc(g, x, y, s, r() < 0.5 ? rad(g, x, y, s, 'rgba(38,96,40,0.20)', 'rgba(38,96,40,0)')
+                                 : rad(g, x, y, s, 'rgba(190,225,110,0.20)', 'rgba(190,225,110,0)'));
+    }
+    g.lineWidth = 0.3; g.lineCap = 'round';
+    for (let i = 0; i < 3200; i++) {
+      const x = r() * W, y = r() * MAP_H;
+      g.strokeStyle = r() < 0.6 ? 'rgba(36,92,38,0.38)' : 'rgba(205,235,130,0.45)';
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 0.9, y - 0.8 - r() * 0.8); g.stroke();
+    }
+    for (let i = 0; i < 130; i++) disc(g, r() * W, r() * MAP_H, 0.4, r() < 0.6 ? '#ffffff' : '#ffe15a');
+  }
+
+  function drawPond(g, [x, y, w, h]) {
+    const rr = Math.min(w, h) * 0.45, r = rng(x * 31 + y);
+    box(g, x - 2.2, y - 2.2, w + 4.4, h + 4.4, rr + 2, '#4f8a3c');
+    box(g, x - 1.2, y - 1.2, w + 2.4, h + 2.4, rr + 1, '#d8c795');
+    box(g, x, y, w, h, rr, lin(g, x, y, x + w, y + h, '#2f7fae', '#4fb0d3', '#7fd0e2'));
+    g.save();
+    g.beginPath(); g.roundRect(x, y, w, h, rr); g.clip();
+    g.strokeStyle = 'rgba(10,50,80,0.35)'; g.lineWidth = 1.6;
+    g.beginPath(); g.roundRect(x - 0.8, y - 0.8, w + 3, h + 3, rr); g.stroke();
+    g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 0.35;
+    for (let i = 0; i < 6; i++) {
+      const cx = x + w * (0.2 + 0.6 * r()), cy = y + h * (0.2 + 0.6 * r());
+      g.beginPath(); g.ellipse(cx, cy, 2.5 + r() * 3, 0.8, 0, Math.PI * 1.1, Math.PI * 1.9); g.stroke();
+    }
+    g.restore();
+    for (let i = 0; i < 4; i++) {
+      const a = 0.4 + i * 1.7, cx = x + w / 2 + Math.cos(a) * w * 0.34, cy = y + h / 2 + Math.sin(a) * h * 0.3;
+      oval(g, cx, cy, 1.5, 1.1, '#3f8f45'); oval(g, cx - 0.2, cy - 0.2, 1, 0.7, '#62b357');
+      if (i % 2) disc(g, cx, cy - 0.2, 0.5, '#ffb3cf');
+    }
+  }
+
+  function drawTree(g, x, y) {
+    const r = rng(x * 131 + y * 17), kind = r(), size = 4.2 + r() * 1.3;
+    const base = kind < 0.6 ? '#3f8a3c' : kind < 0.8 ? '#2f7350' : kind < 0.92 ? '#7a9a3a' : '#e08fae';
+    shadowed(g, 1.5, () => disc(g, x, y, size, tint(base, -0.35)));
+    const n = 7, turn = r() * 6;
+    for (let i = 0; i < n; i++) {
+      const a = turn + (i / n) * Math.PI * 2, lx = x + Math.cos(a) * size * 0.68, ly = y + Math.sin(a) * size * 0.68;
+      const lit = -(Math.cos(a) * 0.5 + Math.sin(a) * 0.8) * 0.2;
+      disc(g, lx, ly, size * 0.45, tint(base, lit - 0.08));
+    }
+    disc(g, x - 0.3, y - 0.4, size * 0.72, rad(g, x - size * 0.3, y - size * 0.4, size, tint(base, 0.32), tint(base, 0)));
+    for (let i = 0; i < 9; i++) {
+      const a = r() * 6.3, d = r() * size * 0.75;
+      disc(g, x + Math.cos(a) * d - 0.4, y + Math.sin(a) * d - 0.4, 0.45 + r() * 0.4, tint(base, r() < 0.65 ? 0.38 : -0.2));
+    }
+  }
+
+  // ---- houses
+  // Drawn facing down the page and rotated into place: x runs along the street, y towards
+  // it, and the front wall is always at y = depth / 2. Everything else varies by seed.
+  function drawHouse(g, h) {
+    const r = rng(h.x * 977 + h.y * 131 + 7);
+    const pick = list => list[Math.floor(r() * list.length)];
+    const sideways = h.face === 'left' || h.face === 'right';
+    const angle = { down: 0, left: Math.PI / 2, up: Math.PI, right: -Math.PI / 2 }[h.face];
+    const width = (sideways ? h.h : h.w) - r() * 2.5, plot = sideways ? h.w : h.h;
+    const front = plot / 2, back = -plot / 2 + r() * 2.5, half = width / 2;
+    const style = pick(['hip', 'hip', 'gable', 'gable', 'cross', 'wing', 'wing', 'flat']);
+    const colour = style === 'flat' ? pick(['#d9d5ca', '#b9bec2', '#c9b9a2']) : tintBase(pick(ROOF_COLOURS), r);
+    const side = r() < 0.5 ? -1 : 1;
+
+    g.save();
+    g.translate(h.x + h.w / 2, h.y + h.h / 2);
+    g.rotate(angle);
+
+    // garden path, with a lawn edge, then shrubs and flowers along the front
+    const slabs = pick(['#dccba3', '#c9c3b8', '#c58f72']);
+    box(g, -1.9, front - 8, 3.8, 8 + h.garden + 0.6, 0.5, tint(slabs, -0.22));
+    box(g, -1.6, front - 8, 3.2, 8 + h.garden + 0.6, 0.4, slabs);
+    g.fillStyle = 'rgba(70,55,40,0.3)';
+    for (let y = front - 7; y < front + h.garden; y += 1.6) g.fillRect(-1.6, y, 3.2, 0.25);
+
+    // a sloping roof surface: `nx, ny` points downhill, and decides how much light it gets
+    const slope = (pts, nx, ny) => {
+      const wx = nx * Math.cos(angle) - ny * Math.sin(angle), wy = nx * Math.sin(angle) + ny * Math.cos(angle);
+      const light = -(wx * 0.5 + wy * 0.85) * 0.24;
+      const along = pts.map(([x, y]) => x * nx + y * ny), lo = Math.min(...along), hi = Math.max(...along);
+      g.save();
+      trace(g, pts);
+      g.fillStyle = lin(g, nx * lo, ny * lo, nx * hi, ny * hi, tint(colour, light + 0.08), tint(colour, light - 0.1));
+      g.fill();
+      g.clip();
+      for (let t = lo + 1.3; t < hi; t += 1.3) {               // rows of tiles
+        g.strokeStyle = 'rgba(30,15,10,0.22)'; g.lineWidth = 0.28;
+        g.beginPath(); g.moveTo(nx * t - ny * 40, ny * t + nx * 40); g.lineTo(nx * t + ny * 40, ny * t - nx * 40); g.stroke();
+      }
+      g.restore();
+    };
+    const ridge = (...pts) => {
+      g.strokeStyle = tint(colour, 0.34); g.lineWidth = 0.7; g.lineCap = 'round';
+      g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke();
+    };
+    // roof outline with a shadow and soft corners; `draw` fills in the slopes
+    const roof = (x0, y0, x1, y1, draw) => {
+      shadowed(g, 1.5, () => box(g, x0, y0, x1 - x0, y1 - y0, 1.6, tint(colour, -0.5)));
+      g.save();
+      g.beginPath(); g.roundRect(x0 + 0.3, y0 + 0.3, x1 - x0 - 0.6, y1 - y0 - 0.6, 1.4); g.clip();
+      draw();
+      g.restore();
+    };
+    const alongRoof = (x0, y0, x1, y1) => roof(x0, y0, x1, y1, () => {      // ridge along the street
+      const m = (y0 + y1) / 2;
+      slope([[x0, y0], [x1, y0], [x1, m], [x0, m]], 0, -1);
+      slope([[x0, m], [x1, m], [x1, y1], [x0, y1]], 0, 1);
+      ridge([x0, m], [x1, m]);
+    });
+
+    let chimney = [side * half * 0.55, back + (front - back) * 0.3];
+    let panel = null;                   // where a skylight or solar panel can go
+    if (style === 'hip') {
+      roof(-half, back, half, front, () => {
+        const k = Math.min(half, (front - back) / 2) * 0.95, m = (back + front) / 2;
+        const wide = half >= (front - back) / 2;
+        const a = wide ? [-half + k, m] : [0, back + k], b = wide ? [half - k, m] : [0, front - k];
+        const [tl, tr, br, bl] = [[-half, back], [half, back], [half, front], [-half, front]];
+        if (wide) {
+          slope([tl, tr, b, a], 0, -1); slope([bl, br, b, a], 0, 1);
+          slope([tl, bl, a], -1, 0); slope([tr, br, b], 1, 0);
+          ridge(tl, a, b, tr); ridge(bl, a); ridge(br, b);
+        } else {
+          slope([tl, bl, b, a], -1, 0); slope([tr, br, b, a], 1, 0);
+          slope([tl, tr, a], 0, -1); slope([bl, br, b], 0, 1);
+          ridge(tl, a, b, bl); ridge(tr, a); ridge(br, b);
+        }
+      });
+    } else if (style === 'gable') {
+      alongRoof(-half, back, half, front);
+      panel = [-side * half * 0.45, front - (front - back) * 0.25];
+    } else if (style === 'cross') {
+      roof(-half, back, half, front, () => {
+        slope([[-half, back], [0, back], [0, front], [-half, front]], -1, 0);
+        slope([[half, back], [0, back], [0, front], [half, front]], 1, 0);
+        ridge([0, back], [0, front]);
+      });
+      panel = [-side * half * 0.5, (back + front) / 2];
+    } else if (style === 'wing') {
+      // main roof along the back with a wing reaching forward on one side, patio on the other
+      const eave = back + (front - back) * 0.64, wing = half * 0.46, wx = side * (half - wing);
+      box(g, -side * half - (side < 0 ? half * 1.1 : 0), eave, half * 1.1, front - eave - 0.3, 0.8, '#cfc4ae');
+      const px = -side * half * 0.62;
+      disc(g, px, front - 2, 1.2, '#4f9a48'); disc(g, px - 0.3, front - 2.3, 0.7, '#7cc262');
+      alongRoof(-half, back, half, eave);
+      roof(wx - wing, eave - 0.8, wx + wing, front, () => {
+        slope([[wx - wing, eave - 1], [wx, eave - 1], [wx, front], [wx - wing, front]], -1, 0);
+        slope([[wx + wing, eave - 1], [wx, eave - 1], [wx, front], [wx + wing, front]], 1, 0);
+      });
+      const top = (back + eave) / 2 + 0.6;                    // the wing runs up into the main roof
+      slope([[wx - wing, eave], [wx, eave], [wx, top]], -1, 0);
+      slope([[wx + wing, eave], [wx, eave], [wx, top]], 1, 0);
+      ridge([wx, top], [wx, front - 0.5]);
+      chimney = [-side * half * 0.6, back + (eave - back) * 0.3];
+      panel = [-side * half * 0.35, back + (eave - back) * 0.74];
+    } else {
+      roof(-half, back, half, front, () => {
+        g.fillStyle = tint(colour, 0.25); g.fillRect(-half, back, width, front - back);
+        box(g, -half + 1.2, back + 1.2, width - 2.4, front - back - 2.4, 1, tint(colour, -0.12));
+        box(g, -half + 1.7, back + 1.7, width - 2.9, front - back - 2.9, 0.8, colour);
+      });
+      const gx = side * half * 0.42, gy = (back + front) / 2;   // roof terrace
+      box(g, gx - 2.8, gy - 3.2, 5.6, 6.4, 0.8, '#6f9d55');
+      for (let i = 0; i < 6; i++) disc(g, gx - 1.8 + (i % 3) * 1.8, gy - 1.5 + Math.floor(i / 3) * 3, 0.8, i % 2 ? '#8fc46c' : '#4f8440');
+      chimney = null;
+      panel = [-side * half * 0.42, gy];
+    }
+
+    if (panel) {
+      const [px, py] = panel, solar = r() < 0.4;
+      if (solar) {
+        box(g, px - 2.7, py - 1.6, 5.4, 3.2, 0.3, '#dfe6ee');
+        for (let i = 0; i < 6; i++) box(g, px - 2.4 + (i % 3) * 1.65, py - 1.3 + Math.floor(i / 3) * 1.35, 1.5, 1.2, 0.15, lin(g, px - 2, py - 2, px + 2, py + 2, '#3c62a8', '#1c2f5c'));
+      } else if (r() < 0.75) {
+        for (const dx of style === 'cross' ? [0] : [-1.6, 1.6]) {
+          box(g, px + dx - 1.1, py - 1.2, 2.2, 2.4, 0.4, '#f1efe8');
+          box(g, px + dx - 0.75, py - 0.85, 1.5, 1.7, 0.25, lin(g, px, py - 1, px + 1, py + 1, '#cdeefc', '#5b9cc4'));
+        }
+      }
+    }
+    if (chimney) {
+      const [cx, cy] = chimney;
+      shadowed(g, 0.9, () => box(g, cx - 1.4, cy - 1.4, 2.8, 2.8, 0.5, '#8d4a38'));
+      box(g, cx - 1.1, cy - 1.1, 2.2, 2.2, 0.4, '#b5694f');
+      disc(g, cx, cy, 0.7, '#2c2220');
+    }
+
+    // porch over the front door (the wing style has its door set back beside the patio)
+    const porch = pick(['#f3efe4', '#3f6e8c', '#8c3f3f', '#4d7a55']);
+    shadowed(g, 0.7, () => box(g, -2.4, front - 1.4, 4.8, 2.4, 0.7, tint(porch, -0.2)));
+    box(g, -2.1, front - 1.2, 4.2, 1.7, 0.5, porch);
+
+    const bloom = pick(FLOWERS), hedge = r() < 0.35;
+    for (const s of [-1, 1]) {
+      if (hedge) {
+        const x0 = s < 0 ? -half + 0.5 : 3.2;
+        box(g, x0, front + 0.5, half - 3.7, 1.7, 0.8, '#3d7d3a'); box(g, x0 + 0.2, front + 0.5, half - 4.1, 0.9, 0.5, '#5fa64f');
+      } else for (let x = 3.8; x < half - 0.5; x += 1.5 + r()) {
+        const bx = s * x, by = front + 1.1 + r() * 0.5;
+        disc(g, bx, by, 0.75 + r() * 0.35, '#3f8440');
+        disc(g, bx - 0.2, by - 0.2, 0.5, r() < 0.55 ? bloom : '#6fb35a');
+      }
+    }
+    g.restore();
+  }
+  // A slightly different shade of a roof colour, still as #rrggbb.
+  function tintBase(hex, r) {
+    const d = (r() - 0.5) * 26;
+    return '#' + [1, 3, 5].map(i => Math.round(Math.max(0, Math.min(255, parseInt(hex.substr(i, 2), 16) + d))).toString(16).padStart(2, '0')).join('');
+  }
+
+  // ---- moving things
+  function drawLorry() {
+    const L = G.lorry, p = G.route.pointAt(L.s), tail = G.route.pointAt(L.s - 14);
+    const lit = G.mode === 'play';
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(Math.atan2(p.y - tail.y, p.x - tail.x));       // swings round corners smoothly
+    shadowed(ctx, 1.4, () => box(ctx, -13, -7, 26, 14, 2, '#17401c'));
+    for (const x of [-10.5, -5.5, 7]) for (const y of [-8, 5.6]) box(ctx, x, y, 4.2, 2.4, 0.8, '#1d1f22');
+    box(ctx, -13, -7, 18.4, 14, 1.8, '#1f5a27');                                  // body
+    box(ctx, -12.4, -6.4, 17.2, 12.8, 1.4, lin(ctx, 0, -6.4, 0, 6.4, '#4fae52', '#76cc6d', '#4aa64e', '#2f7f39'));
+    for (let x = -8.4; x < 4; x += 2.6) {
+      box(ctx, x, -6, 0.5, 12, 0.2, 'rgba(18,70,28,0.45)'); box(ctx, x + 0.5, -6, 0.35, 12, 0.2, 'rgba(255,255,255,0.25)');
+    }
+    box(ctx, -8.8, -1.1, 13, 2.2, 0.6, '#ffd54a'); box(ctx, -8.8, -1.1, 13, 0.7, 0.3, '#ffe891');
+    box(ctx, -13.2, -6, 4, 12, 1, '#5b6067'); box(ctx, -12.8, -4.9, 2.7, 9.8, 0.8, lin(ctx, -13, 0, -10, 0, '#17191c', '#3a3e44'));
+    for (let y = -5.6; y < 5.6; y += 2.2) box(ctx, -13.4, y, 0.6, 1.1, 0.1, y % 4.4 < 0 ? '#f4c430' : '#d33c2c');
+    box(ctx, 5.4, -5, 1.2, 10, 0.2, '#22262b');
+    box(ctx, 6.2, -6.6, 7, 13.2, 2, '#aab2ba');                                   // cab
+    box(ctx, 6.4, -6.3, 6.6, 12.6, 1.8, lin(ctx, 0, -6.3, 0, 6.3, '#ffffff', '#f4f6f8', '#cfd6dc'));
+    box(ctx, 9.8, -5.3, 2.4, 10.6, 1, lin(ctx, 9.8, -5, 12.2, 5, '#bfe8fb', '#5fa9d0', '#2d6588'));
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    trace(ctx, [[10, -3.8], [12, -2.9], [12, -1.9], [10, -2.8]]); ctx.fill();
+    for (const y of [-8, 6.9]) box(ctx, 9.6, y, 1.6, 1.1, 0.4, '#2a2e33');         // mirrors
+    for (const y of [-5.6, 3.8]) box(ctx, 12.7, y, 0.8, 1.8, 0.4, '#fff6cf');      // headlamps
+    for (const y of [-6.4, 4.6]) box(ctx, -13.6, y, 0.9, 1.8, 0.3, lit && L.stopped ? '#ff4a3d' : '#8c2620');
+    if (lit && L.stopped && Math.floor(G.t * 4) % 2 === 0) {
+      disc(ctx, 8, 0, 4.5, rad(ctx, 8, 0, 4.5, 'rgba(255,180,40,0.75)', 'rgba(255,180,40,0)'));
+      disc(ctx, 8, 0, 1.2, '#ffd76a');
+    } else disc(ctx, 8, 0, 1.2, '#c47a12');
+    if (L.indicator && blinkOn()) {
+      const y = L.indicator === 'left' ? -7.2 : 7.2;
+      for (const x of [12, -12]) {
+        disc(ctx, x, y, 5, rad(ctx, x, y, 5, 'rgba(255,150,0,0.9)', 'rgba(255,150,0,0)'));
+        box(ctx, x - 1.6, y - 1, 3.2, 2, 0.9, '#ffb52e'); box(ctx, x - 0.8, y - 0.5, 1.6, 1, 0.5, '#fff6d8');
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawBin(x, y, full) {
+    oval(ctx, x + 0.6, y + 3, 3.1, 1, 'rgba(20,20,25,0.35)');
+    for (const dx of [-1.7, 1.7]) disc(ctx, x + dx, y + 2.6, 0.8, '#17191c');
+    ctx.beginPath();
+    ctx.moveTo(x - 2.5, y - 1.8); ctx.lineTo(x + 2.5, y - 1.8);
+    ctx.lineTo(x + 2, y + 2.2); ctx.quadraticCurveTo(x + 1.9, y + 2.8, x + 1.3, y + 2.8);
+    ctx.lineTo(x - 1.3, y + 2.8); ctx.quadraticCurveTo(x - 1.9, y + 2.8, x - 2, y + 2.2);
+    ctx.closePath();
+    ctx.fillStyle = lin(ctx, x - 2.5, 0, x + 2.5, 0, '#5b7188', '#7f97ae', '#3f5265'); ctx.fill();
+    for (const dx of [-0.9, 0.9]) box(ctx, x + dx - 0.15, y - 0.8, 0.3, 2.8, 0.1, 'rgba(20,30,45,0.35)');
+    if (full) {                                                // bags holding the lid up
+      disc(ctx, x - 1, y - 2.7, 1.5, rad(ctx, x - 1.5, y - 3.3, 2, '#ffffff', '#c9ced4'));
+      disc(ctx, x + 1.1, y - 2.6, 1.4, rad(ctx, x + 0.7, y - 3.2, 2, '#ff8a73', '#c0392b'));
+      disc(ctx, x + 0.1, y - 3.4, 0.9, '#ffd95a');
+      box(ctx, x - 3, y - 2.2, 6, 1, 0.5, '#33445a');
+    } else {
+      box(ctx, x - 3, y - 2.9, 6, 1.6, 0.8, '#33445a'); box(ctx, x - 2.5, y - 2.8, 5, 0.6, 0.3, '#7389a1');
+    }
+  }
+
+  function drawWorker(w) {
+    const { x, y } = w, crew = CREW_COLOURS[w.id];
+    const swing = w.moving ? Math.sin(G.t * 13) * 1 : 0;
+    oval(ctx, x + 0.5, y + 0.2, 2.7, 1, 'rgba(15,20,25,0.4)');
+    box(ctx, x - 1.6, y - 2.6 - Math.max(0, swing) * 0.7, 1.4, 2.8, 0.5, '#2b3a4a');
+    box(ctx, x + 0.2, y - 2.6 - Math.max(0, -swing) * 0.7, 1.4, 2.8, 0.5, '#22303e');
+    box(ctx, x - 2.7, y - 5.1 + swing * 0.4, 1.2, 2.8, 0.6, '#e56a00');
+    box(ctx, x + 1.5, y - 5.1 - swing * 0.4, 1.2, 2.8, 0.6, '#c95a00');
+    box(ctx, x - 1.9, y - 5.6, 3.8, 3.7, 1, lin(ctx, x - 2, 0, x + 2, 0, '#ffa033', '#f27a0a'));
+    box(ctx, x - 1.9, y - 4, 3.8, 0.8, 0.1, '#fff7a8');
+    disc(ctx, x + w.face * 0.2, y - 6.7, 1.5, '#f0c29a');
+    ctx.beginPath(); ctx.arc(x, y - 7, 1.8, Math.PI, 0); ctx.closePath(); ctx.fillStyle = crew; ctx.fill();
+    box(ctx, x - 2 + w.face * 0.5, y - 7.2, 4, 0.7, 0.3, tint(crew, -0.25));
+    disc(ctx, x - 0.6, y - 8, 0.45, 'rgba(255,255,255,0.7)');
+  }
+
+  return {
+    smooth: true,
+    snap: v => v,
+    background(m) {
+      const pavement = pavementLayer(m), road = roadLayer(m);
+      return layer(g => {
+        drawGrass(g);
+        g.drawImage(pavement, 0, 0, W, MAP_H);
+        g.drawImage(road, 0, 0, W, MAP_H);
+        drawMarkings(g, m);
+        for (const p of m.ponds) drawPond(g, p);
+        for (const h of m.houses) drawHouse(g, h);
+        for (const [x, y] of m.trees) drawTree(g, x, y);
+      });
+    },
+    lorry: drawLorry,
+    bin: drawBin,
+    worker: drawWorker,
+    badge(id, x, y, onHud) {
+      const cx = x + 1.5, cy = y + (onHud ? 2.5 : 1.3), r = onHud ? 3.2 : 3, crew = CREW_COLOURS[id];
+      if (!onHud) disc(ctx, cx, cy, r + 0.6, 'rgba(255,255,255,0.95)');
+      disc(ctx, cx, cy, r, crew);
+      const txt = String(id + 1);
+      drawText(ctx, txt, cx - textWidth(txt) / 2, cy - 2.5, id === 2 ? '#3b3000' : '#ffffff');
+    },
+    progress(x, y, f) {
+      box(ctx, x - 6.5, y - 18.5, 13, 3.4, 1.7, 'rgba(20,24,30,0.9)');
+      if (f > 0.05) box(ctx, x - 5.7, y - 17.7, 11.4 * f, 1.8, 0.9, lin(ctx, 0, y - 17.7, 0, y - 15.9, '#ffc860', '#ff8f1f'));
+    },
+    hudBar() {
+      ctx.fillStyle = lin(ctx, 0, 0, 0, HUD_H, '#2b3a46', '#1b262f'); ctx.fillRect(0, 0, W, HUD_H);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(0, HUD_H - 0.6, W, 0.6);
+    },
+    panel(x, y, w, h) {
+      const r = Math.min(8, h / 2.6);
+      shadowed(ctx, 2, () => box(ctx, x, y, w, h, r, '#f7f4ea'));
+      box(ctx, x + 1, y + 1, w - 2, h - 2, r - 1, lin(ctx, 0, y, 0, y + h, '#2f4350', '#1a262f'));
+    },
+    // Same width as the bitmap font at most, so every layout works in both skins.
+    textWidth(str, scale) {
+      ctx.save();
+      ctx.font = `700 7px ${FONT_STACK}`;
+      const w = ctx.measureText(str).width * scale;
+      ctx.restore();
+      return Math.min(w, bitmapWidth(str, scale));
+    },
+    text(g, str, x, y, colour, scale) {
+      g.save();
+      g.font = `700 ${7 * scale}px ${FONT_STACK}`;
+      g.textBaseline = 'alphabetic';
+      g.fillStyle = colour;
+      g.fillText(str, x, y + 5 * scale, bitmapWidth(str, scale));
+      g.restore();
+    },
+  };
+})();
+
+let skin = modern;
+let res = 4;               // canvas pixels per logical pixel; always 1 in the classic skin
+
+function setSkin(next, scale = 4) {
+  skin = next;
+  res = skin.smooth ? scale : 1;
+  canvas.width = W * res; canvas.height = H * res;       // this also resets the context
+  ctx.scale(res, res);
+  ctx.imageSmoothingEnabled = skin.smooth;
+  canvas.classList.toggle('classic', !skin.smooth);
 }
 
 // ---------------------------------------------------------------- game state
@@ -714,15 +1277,19 @@ function sfx(kind) {
 // ---------------------------------------------------------------- rendering
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-ctx.imageSmoothingEnabled = false;
+setSkin(modern);
 
 function render() {
   ctx.save();
   ctx.translate(0, HUD_H);
-  if (!G.map.background) G.map.background = renderBackground(G.map);
-  ctx.drawImage(G.map.background, 0, 0);
+  const key = skin.smooth ? `modern${res}` : 'classic', cache = G.map.backgrounds;
+  if (!cache[key]) {
+    for (const old in cache) if (old !== 'classic') delete cache[old];      // stale sizes
+    cache[key] = skin.background(G.map);
+  }
+  ctx.drawImage(cache[key], 0, 0, W, MAP_H);
   drawBins();
-  drawLorry();
+  skin.lorry();
   drawWorkers();
   ctx.restore();
   drawHud();
@@ -735,60 +1302,27 @@ function render() {
 function drawBins() {
   for (const b of G.bins) {
     if (b.carried) continue;
-    drawSprite(ctx, b.full ? BIN_FULL : BIN_EMPTY, Math.round(b.x) - 3, Math.round(b.y) - 4, BIN_PAL);
+    skin.bin(b.x, b.y, b.full);
     // marker showing which worker is heading for this bin
     if (b.claimedBy && b.claimedBy.state === 'toBin') {
       const bob = Math.floor(G.t * 4) % 2;
-      drawText(ctx, String(b.claimedBy.id + 1), Math.round(b.x) - 1, Math.round(b.y) - 11 - bob,
-               CREW_COLOURS[b.claimedBy.id], 1, C.black);
+      skin.badge(b.claimedBy.id, b.x - 1, b.y - 11 - bob, false);
     }
   }
 }
 
-const blinkOn = () => Math.floor(G.t * 5) % 2 === 0;
-
-function drawLorry() {
-  const p = G.route.pointAt(G.lorry.s);
-  ctx.save();
-  ctx.translate(Math.round(p.x), Math.round(p.y));
-  ctx.rotate(Math.atan2(p.dy, p.dx));
-  // drawn facing +x, 26 long and 14 wide
-  rect(ctx, -10, -8, 4, 16, '#111'); rect(ctx, 8, -8, 3, 16, '#111');    // wheels
-  rect(ctx, -13, -7, 18, 14, '#1d5e20');                                  // body outline
-  rect(ctx, -12, -6, 16, 12, '#3a9d3a');                                  // body
-  for (let i = -10; i < 4; i += 3) rect(ctx, i, -6, 1, 12, '#2f8a2f');    // ribs
-  rect(ctx, -12, -2, 16, 1, '#ffd54f');                                   // stripe
-  rect(ctx, -13, -6, 3, 12, '#555'); rect(ctx, -13, -5, 2, 10, '#333');   // rear hopper
-  rect(ctx, 5, -6, 1, 12, '#222');                                        // gap
-  rect(ctx, 6, -6, 7, 12, '#e8e8e8'); rect(ctx, 6, -6, 7, 1, '#bbb');     // cab
-  rect(ctx, 10, -5, 2, 10, '#7fc8ff');                                    // windscreen
-  const flashOn = G.lorry.stopped && G.mode === 'play' && Math.floor(G.t * 4) % 2 === 0;
-  rect(ctx, 7, -1, 2, 2, flashOn ? '#ffb300' : '#8a5a00');                // beacon
-  if (G.lorry.indicator && blinkOn()) {                                   // indicators, front and rear
-    const y = G.lorry.indicator === 'left' ? -9 : 6;
-    for (const x of [10, -14]) { rect(ctx, x, y, 4, 3, '#ff9100'); rect(ctx, x + 1, y + 1, 2, 1, '#fff3c4'); }
-  }
-  ctx.restore();
-}
-
 function drawWorkers() {
-  const L = G.lorry;
   for (const w of G.workers) {
     if (w.state === 'aboard') continue;
-    const x = Math.round(w.x), y = Math.round(w.y);
-    const frame = w.moving && Math.floor(G.t * 8) % 2 ? WORKER_B : WORKER_A;
-    const pal = { H: CREW_COLOURS[w.id], S: '#f1c27d', O: '#ff8f00', Y: '#fff59d', D: '#263238', K: '#111' };
-    const tipping = w.state === 'toLorry' && w.atDock && L.stopped;
-    if (w.bin && w.bin.carried && !tipping)
-      drawSprite(ctx, w.bin.full ? BIN_FULL : BIN_EMPTY, x + (w.face > 0 ? -7 : 2), y - 7, BIN_PAL);
-    drawSprite(ctx, frame, x - 2, y - 6, pal);
+    const { x, y } = w;
+    const tipping = w.state === 'toLorry' && w.atDock && G.lorry.stopped;
+    if (w.bin && w.bin.carried && !tipping) skin.bin(x + (w.face > 0 ? -4 : 5), y - 3, w.bin.full);
+    skin.worker(w);
     if (tipping) {
-      const shake = Math.floor(G.t * 16) % 2;
-      drawSprite(ctx, BIN_FULL, x - 3 + shake, y - 14, BIN_PAL);
-      rect(ctx, x - 6, y - 18, 12, 3, C.black);
-      rect(ctx, x - 5, y - 17, Math.round(10 * Math.min(1, w.progress / EMPTY_TIME)), 1, C.orange);
+      skin.bin(x + Math.floor(G.t * 16) % 2, y - 10, true);
+      skin.progress(x, y, Math.min(1, w.progress / EMPTY_TIME));
     } else {
-      drawText(ctx, String(w.id + 1), x - 1, y - 13, CREW_COLOURS[w.id], 1, C.black);
+      skin.badge(w.id, x - 1, y - 13, false);
     }
   }
 }
@@ -800,8 +1334,7 @@ const STATUS = {
 };
 
 function drawHud() {
-  rect(ctx, 0, 0, W, HUD_H, C.hud);
-  rect(ctx, 0, HUD_H - 1, W, 1, '#333');
+  skin.hudBar();
   const total = G.bins.length;
   drawText(ctx, `BINS ${String(G.emptied).padStart(2, '0')}/${total}`, 4, 2, C.white);
   const secs = Math.floor(G.t);
@@ -815,38 +1348,32 @@ function drawHud() {
     const ways = L.waiting ? waysOn(G.map, G.route.from, G.route.to) : {};
     const arrow = side => (L.indicator === side && blinkOn() ? C.orange : ways[side] ? C.yellow : '#444');
     drawText(ctx, '<', 246, 2, arrow('left'));
-    drawText(ctx, txt, 254 + Math.round((53 - textWidth(txt)) / 2), 2, col);
+    drawText(ctx, txt, 254 + skin.snap((53 - textWidth(txt)) / 2), 2, col);
     drawText(ctx, '>', 311, 2, arrow('right'));
   }
   for (const w of G.workers) {
     const x = 4 + w.id * 80;
     let [txt, col] = STATUS[w.state];
     if ((w.state === 'toLorry' || w.state === 'toHome') && !G.lorry.stopped) [txt, col] = ['CHASE!', C.red];
-    drawText(ctx, String(w.id + 1), x, 9, CREW_COLOURS[w.id]);
-    drawText(ctx, txt, x + 6, 9, col);
+    skin.badge(w.id, x, 9, true);
+    drawText(ctx, txt, x + (skin.smooth ? 7 : 6), 9, col);
   }
-}
-
-function panel(x, y, w, h) {
-  rect(ctx, x, y, w, h, C.white);
-  rect(ctx, x + 1, y + 1, w - 2, h - 2, C.black);
-  rect(ctx, x + 2, y + 2, w - 4, h - 4, '#1b1b2a');
 }
 
 function drawBanner(txt, colour) {
   const w = textWidth(txt, 2) + 16;
-  panel(Math.round((W - w) / 2), 120, w, 22);
+  skin.panel(Math.round((W - w) / 2), 120, w, 22);
   centreText(ctx, txt, 126, colour, 2);
 }
 
 function drawMessage(txt) {
   const w = textWidth(txt) + 10;
-  panel(Math.round((W - w) / 2), 226, w, 11);
+  skin.panel(Math.round((W - w) / 2), 226, w, 11);
   centreText(ctx, txt, 229, C.yellow);
 }
 
 function drawTitle() {
-  panel(40, 44, 240, 176);
+  skin.panel(40, 44, 240, 176);
   centreText(ctx, 'BIN BOSS', 53, C.green, 4);
   centreText(ctx, 'THE BINS WONT EMPTY THEMSELVES', 80, C.yellow);
   const lines = [
@@ -869,7 +1396,7 @@ function drawTitle() {
 
 function drawResults() {
   const r = G.result;
-  panel(56, 60, 208, 132);
+  skin.panel(56, 60, 208, 132);
   centreText(ctx, 'ROUND OVER', 70, C.yellow, 2);
   const m = Math.floor(r.time / 60), s = String(Math.floor(r.time % 60)).padStart(2, '0');
   const rows = [
@@ -903,6 +1430,7 @@ addEventListener('keydown', e => {
     else indicate(left ? 'left' : 'right');
     return;
   }
+  if (e.code === 'KeyG' && !e.repeat) { setSkin(skin === modern ? classic : modern); fit(); return; }   // hidden option
   if (e.code === 'KeyM') muted = !muted;
 });
 addEventListener('keyup', e => { if (e.code === 'Space') keys.space = false; });
@@ -910,7 +1438,12 @@ addEventListener('blur', () => { keys.space = false; });
 
 // ---------------------------------------------------------------- scaling & loop
 function fit() {
-  const scale = Math.max(1, Math.floor(Math.min(innerWidth / (W + 8), (innerHeight - 60) / (H + 8))));
+  let scale = Math.max(1, Math.min(innerWidth / (W + 8), (innerHeight - 60) / (H + 8)));
+  if (skin.smooth) {
+    // draw at the screen's own resolution so edges stay sharp
+    const want = Math.min(8, Math.max(2, Math.ceil(scale * (window.devicePixelRatio || 1))));
+    if (want !== res) setSkin(skin, want);
+  } else scale = Math.floor(scale);
   canvas.style.width = `${W * scale}px`;
   canvas.style.height = `${H * scale}px`;
 }
@@ -920,6 +1453,7 @@ G = freshState('title');
 // Hooks for tests and for poking at the game from the console.
 window.BinBoss = {
   get G() { return G; }, keys, MAPS, chooseMap, indicate, newGame, update, dispatch, dockPoint, render,
+  setSkin: name => setSkin(name === 'classic' ? classic : modern),
   consts: { LORRY_SPEED, WORKER_SPEED, EMPTY_TIME, STEP },
 };
 
