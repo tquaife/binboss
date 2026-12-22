@@ -4,12 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-binBoss is a retro 8-bit style HTML5 arcade game: the player manages the crew of a bin lorry collecting rubbish. `TASK.md` is the spec and the source of truth for game rules. The demo milestone in it is implemented.
+binBoss is a retro 8-bit style HTML5 arcade game: the player manages the crew of a bin lorry collecting rubbish. `DEMO.md` is the spec and the source of truth for game rules. The demo milestone in it is implemented.
 
-## Status and decisions not in TASK.md
+## Status and decisions not in DEMO.md
 
 - The demo is done (December 2026). The user is play-testing it and will come back with edits. Expect changes to tuning or feel, so ask about anything unclear before reworking the mechanics.
-- Decisions made where `TASK.md` was silent. Confirm before changing them:
+- Decisions made where `DEMO.md` was silent. Confirm before changing them:
   - The lorry waits at the exit (`HOLD_S`) until every worker is back on board, then drives off and the round ends with a results screen.
   - Workers can be sent out during the "READY!" countdown at the start, because the lorry is stationary then.
   - Extras that weren't asked for: the HUD, the best score (kept only for the session), the results rating, the bin markers, the tipping progress bar and the sound.

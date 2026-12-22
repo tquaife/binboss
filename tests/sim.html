@@ -8,7 +8,7 @@
 <canvas id="game" width="320" height="256"></canvas>
 <script src="../game.js"></script>
 <script>
-// Steps the game deterministically and checks the demo rules from TASK.md.
+// Steps the game deterministically and checks the demo rules from DEMO.md.
 // Run headless:  google-chrome --headless --dump-dom tests/sim.html | grep -E 'PASS|FAIL'
 const B = window.BinBoss, out = [], snaps = [];
 const ok = (cond, msg) => out.push((cond ? 'PASS ' : 'FAIL ') + msg);
