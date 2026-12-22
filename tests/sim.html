@@ -8,7 +8,8 @@
 <canvas id="game" width="320" height="256"></canvas>
 <script src="../game.js"></script>
 <script>
-// Steps the game deterministically and checks the demo rules from DEMO.md.
+// Steps the game deterministically and checks the demo rules from DEMO.md, then the
+// junction, indicator and walking rules on the loops map.
 // Run headless:  google-chrome --headless --dump-dom tests/sim.html | grep -E 'PASS|FAIL'
 const B = window.BinBoss, out = [], snaps = [];
 const ok = (cond, msg) => out.push((cond ? 'PASS ' : 'FAIL ') + msg);
@@ -41,7 +42,7 @@ try {
 
   const dock = B.dockPoint(0);
   const fullFree = G.bins.filter(b => b.full && !b.claimedBy);
-  const nearest = fullFree.reduce((a, b) => (dist(a, dock) <= dist(b, dock) ? a : b));
+  const nearest = fullFree.reduce((a, b) => (G.map.nav(dock, a).dist <= G.map.nav(dock, b).dist ? a : b));
   ok(B.dispatch(0) && G.workers[0].bin === nearest, 'worker 1 goes for the nearest full bin');
   ok(B.dispatch(1) && G.workers[1].bin !== G.workers[0].bin, 'worker 2 picks a different bin');
   ok(G.workers[1].bin.claimedBy === G.workers[1], 'bin is marked as targeted');
@@ -86,13 +87,118 @@ try {
   // the lorry waits at the exit for crew left outside
   B.newGame(); G = B.G;
   B.keys.space = false;
-  runUntil(() => G.lorry.s > B.HOLD_S - 30);
+  const holdS = () => (G.route.to === 'out' ? G.route.total - G.map.holdBack : Infinity);
+  runUntil(() => G.lorry.s > holdS() - 30);
   B.keys.space = true; step();
   B.dispatch(2);
   B.keys.space = false;
   run(4);
-  ok(G.mode === 'play' && G.lorry.s <= B.HOLD_S, 'lorry holds at the exit while crew are outside');
+  ok(G.mode === 'play' && G.lorry.s <= holdS(), 'lorry holds at the exit while crew are outside');
   ok(runUntil(() => G.mode === 'over', 60), 'lorry leaves once everyone is aboard');
+
+  // ---- loops map
+  const start = () => { B.chooseMap(1 - B.MAPS.indexOf(B.G.map)); B.newGame(); G = B.G; B.keys.space = false; };
+  const at = () => G.route.pointAt(G.lorry.s);
+  const reach = (node, secs = 40) => runUntil(() => G.route.from === node, secs);
+  start();
+  ok(G.map.name === 'LOOP THE LOOPS' && G.map.best === 0 && B.MAPS[0].best > 0, 'loops map chosen, with its own best score');
+  ok(runUntil(() => G.mode === 'over', 60) && G.route.segs.every(g => g.dy === 0), 'no indicator: straight along the main road to the exit');
+
+  B.newGame(); G = B.G;
+  B.indicate('left'); B.indicate('left');
+  ok(G.lorry.indicator === null, 'same arrow again cancels the indicator');
+  B.indicate('left'); B.indicate('right');
+  ok(G.lorry.indicator === 'right', 'other arrow switches the indicator');
+  reach('a');
+  ok(G.route.to === 'b' && G.lorry.indicator === 'right', 'cannot turn right at the first junction: straight on, still indicating');
+  snap('Indicating right');
+  reach('b');
+  ok(G.route.to === 'b2' && at().dy === 1, 'right turn heading east goes down the screen');
+  ok(G.lorry.indicator === null, 'indicator goes off after the turn');
+  B.indicate('right');
+  reach('b2');
+  ok(G.route.to === 'd2' && G.lorry.indicator === 'right', 'corner followed; indicator left alone');
+  B.indicate('right');
+  reach('d2');
+  ok(runUntil(() => G.lorry.waiting), 'T-junction with no indicator: lorry waits');
+  let sw = G.lorry.s; run(3);
+  ok(G.lorry.s === sw && G.lorry.stopped && at().y > 120, 'it stays put at the give-way line');
+  snap('Waiting at the T-junction');
+  ok(B.dispatch(0), 'crew can get out while it waits');
+  ok(runUntil(() => G.workers[0].state === 'aboard', 60), 'and do the whole job without space held');
+  B.indicate('left'); reach('d');
+  ok(G.route.to === 'c' && at().dx === -1, 'left turn heading up the screen goes left');
+  reach('c'); reach('b');
+  ok(G.route.to === 'a', 'drives back along the main road');
+  ok(runUntil(() => G.lorry.waiting), 'waits rather than leaving by the entrance');
+  B.indicate('left'); run(2);
+  ok(G.lorry.waiting && G.lorry.indicator === 'left', 'an impossible turn keeps waiting');
+  B.indicate('right'); reach('a');
+  ok(G.route.to === 'a2' && at().dy === -1, 'right turn heading west goes up the screen');
+  reach('a2'); reach('c2'); runUntil(() => G.lorry.waiting);
+  B.indicate('left'); run(0.8); B.indicate('left');
+  ok(runUntil(() => G.lorry.waiting) && dist(at(), { x: 208, y: 120 }) < 0.01, 'indicator cancelled past the line: waits in the junction');
+  B.indicate('left');
+  ok(runUntil(() => G.mode === 'over', 60), 'turns towards the exit and finishes');
+
+  // ---- crossroads map
+  B.chooseMap(1);
+  const toCentre = () => {
+    B.newGame(); G = B.G;
+    reach('a3'); B.indicate('right'); reach('a2');
+  };
+  toCentre();
+  ok(G.map.name === 'CROSSROADS' && G.route.to === 'b2', 'crossroads map: reaches the middle');
+  reach('b2'); ok(G.route.to === 'c2', 'crossroads, no indicator: straight on');
+  toCentre(); B.indicate('left'); reach('b2');
+  ok(G.route.to === 'b1' && G.lorry.indicator === null, 'crossroads, indicating left: turns left');
+  toCentre(); B.indicate('right'); reach('b2');
+  ok(G.route.to === 'b3' && G.lorry.indicator === null, 'crossroads, indicating right: turns right');
+  B.newGame(); G = B.G;
+  ok(!runUntil(() => G.mode === 'over', 60) && G.lorry.waiting && G.route.to === 'c1', 'crossroads map: no way out without indicating');
+  B.indicate('left');
+  ok(runUntil(() => G.mode === 'over', 20), 'crossroads map: left turn leads to the exit');
+
+  // crew stay on the streets, whatever the lorry does
+  const onStreet = w => G.map.bandRects.some(r => w.x >= r[0] - 0.1 && w.x <= r[2] + 0.1 && w.y >= r[1] - 0.1 && w.y <= r[3] + 0.1);
+  for (const which of B.MAPS.keys()) {
+    B.chooseMap(which - B.MAPS.indexOf(B.G.map)); B.newGame(); G = B.G;
+    let seed = 5, strayed = 0, jumped = 0, sent = 0, snapped = false;
+    const rnd = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+    for (let i = 0; i < 60 * 600 && G.mode === 'play'; i++) {
+      if (i % 90 === 0) B.keys.space = rnd(100) < 88;
+      if (i % 45 === 0 && (G.lorry.stopped || B.keys.space)) { const k = rnd(4); if (G.workers[k].state === 'aboard' && B.dispatch(k)) sent++; }
+      if (i % 200 === 0 && G.lorry.indicator === null) B.indicate(rnd(2) ? 'left' : 'right');
+      const was = G.workers.map(w => ({ x: w.x, y: w.y, s: w.state }));
+      step();
+      G.workers.forEach((w, k) => {
+        if (w.state === 'aboard') return;
+        if (!onStreet(w)) strayed++;
+        if (was[k].s !== 'aboard' && dist(w, was[k]) > B.consts.WORKER_SPEED * B.consts.STEP + 0.001) jumped++;
+      });
+      if (!snapped && which && i > 2400 && G.workers.filter(w => w.state !== 'aboard').length > 1) { snapped = true; snap('Random play'); }
+    }
+    ok(sent > 5 && !strayed && !jumped, `${G.map.name}: crew stay on the streets in random play (${sent} trips, ${strayed} strays, ${jumped} jumps, ${G.emptied}/${G.bins.length} bins, ${G.mode})`);
+    const d0 = { x: G.map.nodes.in[0], y: G.map.nodes.in[1] };
+    ok(G.bins.every(b => { const r = G.map.nav(d0, b); return r.dist < 1000 && onStreet(b) && r.pts.every(onStreet); }), `${G.map.name}: every bin can be reached`);
+  }
+  // ---- keyboard
+  const press = code => dispatchEvent(new KeyboardEvent('keydown', { code, cancelable: true }));
+  B.chooseMap(1 - B.MAPS.indexOf(B.G.map)); B.keys.space = false;
+  snap('Title screen');
+  const m0 = B.G.map;
+  press('ArrowRight');
+  ok(B.G.mode === 'title' && B.G.map !== m0, 'arrow key changes the map on the title screen');
+  press('ArrowLeft');
+  ok(B.G.map === m0, 'other arrow key changes it back');
+  press('Enter'); G = B.G;
+  press('ArrowLeft');
+  ok(G.mode === 'play' && G.map === m0 && G.lorry.indicator === 'left', 'in play, the arrow key works the indicator');
+  press('ArrowLeft');
+  runUntil(() => G.mode === 'over', 60);
+  snap('Results screen');
+  press('Escape');
+  ok(B.G.mode === 'title' && B.G.map === m0, 'escape on the results screen goes back to the title');
 } catch (e) {
   out.push('FAIL exception: ' + e.stack);
 }

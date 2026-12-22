@@ -10,9 +10,15 @@ binBoss is a retro 8-bit style HTML5 arcade game: the player manages the crew of
 
 - The demo is done (December 2026). The user is play-testing it and will come back with edits. Expect changes to tuning or feel, so ask about anything unclear before reworking the mechanics.
 - Decisions made where `DEMO.md` was silent. Confirm before changing them:
-  - The lorry waits at the exit (`HOLD_S`) until every worker is back on board, then drives off and the round ends with a results screen.
+  - The lorry waits at the exit (`holdBack`) until every worker is back on board, then drives off and the round ends with a results screen.
   - Workers can be sent out during the "READY!" countdown at the start, because the lorry is stationary then.
   - Extras that weren't asked for: the HUD, the best score (kept only for the session), the results rating, the bin markers, the tipping progress bar and the sound.
+- The loops map, junctions and indicators (December 2026) were specified by the user in chat, not in `DEMO.md`:
+  - The arrow keys work the lorry's indicators, meaning the **driver's** left and right. At a junction the lorry turns the indicated way if it can, otherwise goes straight on; if neither is possible it waits. The indicator goes off after a turn. Corners need no indicator.
+  - The map is picked on the title screen. Crew walk along the streets, and "nearest bin" means the shortest walk.
+  - Assumptions told to the user, who didn't object: the same arrow again cancels the indicator; an indicator that can't be used stays on for the next junction; waiting at a junction counts as stopped, so crew can work; the lorry never U-turns or leaves by the entrance; the round still ends at the exit even with full bins left.
+  - `CROSSROADS`, the third map, was designed by Claude at the user's request: a 3×3 grid with a crossroads in the middle. The exit is at the top right, and driving without ever indicating ends up waiting there rather than leaving.
+  - Extras: `ESC` on the results screen returns to the title, and each map has its own best score.
 - The current numbers: lorry 24 px/s, crew 20 px/s, pick-up 0.35s, tipping 0.9s, put-down 0.35s.
 - A playable copy is a private Claude artifact (slug `7588bb6e-2434-4cfe-88ed-f2d0efcff200`), created from `index.html` and `game.js`. It doesn't update by itself: after changing the game, republish both files to that slug with `publish_files`, using `get_artifact` to get the current version. Keep the `claude:search` meta tag in `index.html` accurate when the game changes.
 
@@ -26,17 +32,20 @@ There is no build step, package manager or server. The game is plain JavaScript 
   google-chrome --headless --disable-gpu --no-sandbox --dump-dom "file://$PWD/tests/sim.html" | grep -E 'PASS|FAIL'
   ```
   Every line should be `PASS`. A thrown error shows up as `FAIL exception: ...`.
-- **See the game:** `--screenshot=out.png --window-size=1000,2000` on the same URL renders the PASS list plus canvas snapshots taken mid-test. On `index.html` it renders the title screen.
+- **See the game:** `--screenshot=out.png --window-size=1000,8000` on the same URL renders the PASS list plus canvas snapshots taken mid-test. On `index.html` it renders the title screen.
 
 ## Architecture
 
 All game code is in `game.js`, a single IIFE. `index.html` only hosts the `<canvas id="game">` and loads it.
 
 - **Resolution:** a fixed logical 320×256 canvas, scaled up by whole numbers with CSS (`image-rendering: pixelated`). The top 16px is the HUD. The 320×240 map below it is drawn with `ctx.translate(0, HUD_H)`, so map coordinates start at 0 under the HUD.
-- **Route:** the U-shaped street is a polyline built with `buildPath`. The lorry's whole position is one number, `lorry.s` (distance along the path), and `path.pointAt(s)` gives the point and heading. Crew get on and off at `dockPoint(id)`, a spot `DOCK_BACK` px behind the lorry with a small sideways offset for each worker. It is recomputed every frame because the lorry can move.
-- **Simulation:** `update(dt)` runs at a fixed `STEP = 1/60` from the requestAnimationFrame accumulator. It is deterministic, which is what lets `tests/sim.html` step it directly. Setting `window.BINBOSS_TEST = true` before loading `game.js` stops the main loop and the sound. `window.BinBoss` exposes the state and hooks (`G`, `keys`, `update`, `dispatch`, `dockPoint`, `render`, ...).
+- **Maps:** each entry in `MAPS` goes through `buildMap`. It is a network of named `nodes` joined by straight, axis-aligned `roads`, plus road widths, houses, dashes and scenery. The lorry starts at node `in` and the round ends at `out`. Two roads at a node make a corner, three or more a junction. Roads, pavements and give-way lines are drawn from the network, so a new map only needs a new entry.
+- **Route:** `G.route` (`newRoute`) is the polyline driven so far plus the current road, and it grows at each node. The lorry's position is one number, `lorry.s` (distance along the route), and `route.pointAt(s)` gives the point and heading. Crew get on and off at `dockPoint(id)`, a spot `DOCK_BACK` px behind the lorry with a small sideways offset for each worker. It is recomputed every frame because the lorry can move.
+- **Junctions:** `waysOn` lists the possible exits as left/right/straight, `nextNode` applies the indicator rules, and `driveLorry` moves the lorry. With no way chosen it waits at the give-way line (`lorry.waiting`), or in the middle of the junction if the indicator was cancelled after the line.
+- **Walking:** `map.nav(a, b)` returns the shortest walk that stays on roads and pavements (`dist` and `pts`), bending only at the inside corners of the streets. Bins must stand on the pavement or crew can't route to them.
+- **Simulation:** `update(dt)` runs at a fixed `STEP = 1/60` from the requestAnimationFrame accumulator. It is deterministic, which is what lets `tests/sim.html` step it directly. Setting `window.BINBOSS_TEST = true` before loading `game.js` stops the main loop and the sound. `window.BinBoss` exposes the state and hooks (`G`, `MAPS`, `keys`, `indicate`, `chooseMap`, `update`, `dispatch`, `dockPoint`, `render`, ...).
 - **Crew state machine** (`updateWorker`): `aboard → toBin → pickup → toLorry → returnBin → putdown → toHome → aboard`. Emptying the bin (in `toLorry`, timed by `w.progress`) and getting back on (`toHome`) only advance when `lorry.stopped` is true. Otherwise the worker keeps walking after the dock point. `WORKER_SPEED < LORRY_SPEED` must stay true, because that is the core tension of the game.
-- **Choosing a bin** (`dispatch`): the nearest bin to the worker's dock point that is `full` and has no `claimedBy`. The claim is released at `putdown`, so two workers never target the same bin.
-- **Lorry rules:** Space held means stopped, and so does the countdown at the start (`ready`). The lorry also holds at `HOLD_S` near the exit while any crew are outside. The round ends when `lorry.s >= path.total`.
-- **Graphics:** everything is drawn in code, with no image assets. Static scenery (grass, roads, houses, park) is rendered once to an offscreen canvas by `renderBackground()`. Sprites are string grids drawn with `drawSprite` and a palette. Text uses the built-in bitmap font (`FONT`, 5px tall, mostly 3px wide; M, N and W are wider), so add a glyph there before using a new character. The map is generated from a fixed seed with `rng`, so the layout is the same every game.
+- **Choosing a bin** (`dispatch`): the nearest bin to the worker's dock point, by walking distance, that is `full` and has no `claimedBy`. The claim is released at `putdown`, so two workers never target the same bin.
+- **Lorry rules:** Space held means stopped, and so does the countdown at the start (`ready`). The lorry also holds `map.holdBack` px before `out` while any crew are outside. The round ends when it reaches `out`.
+- **Graphics:** everything is drawn in code, with no image assets. Static scenery (grass, roads, houses, park) is rendered once per map to an offscreen canvas by `renderBackground(map)`. Sprites are string grids drawn with `drawSprite` and a palette. Text uses the built-in bitmap font (`FONT`, 5px tall, mostly 3px wide; M, N and W are wider), so add a glyph there before using a new character. Roof colours and which houses have bins come from a fixed seed per map with `rng`, so they are the same every game.
 - **Sound:** short square-wave beeps through WebAudio (`sfx`). `M` mutes them.

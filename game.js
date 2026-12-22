@@ -1,4 +1,4 @@
-// Bin Boss: retro bin-lorry arcade demo.
+// Bin Boss: retro bin-lorry arcade game.
 // Logical resolution 320x256: a 16px HUD strip on top of a 320x240 map.
 (() => {
 'use strict';
@@ -10,6 +10,7 @@ const WORKER_SPEED = 20;  // px/s, slightly slower than the lorry
 const PICKUP_TIME = 0.35, EMPTY_TIME = 0.9, PUTDOWN_TIME = 0.35;
 const READY_TIME = 1.5;
 const DOCK_BACK = 17;     // distance behind the lorry centre where crew get on/off
+const LORRY_NOSE = 13;    // distance from the lorry centre to its front bumper
 const STEP = 1 / 60;
 
 const C = {
@@ -28,66 +29,300 @@ const ROOFS = [
   { light: '#7d5a44', mid: '#664836', dark: '#463024' },
 ];
 
-// ---------------------------------------------------------------- path (U-shaped street)
-// Enters at bottom-left, up, across the top, down and out at bottom-right.
-const path = buildPath([[64, 256], [64, 56], [256, 56], [256, 280]]);
-// Where the lorry waits on the way out if any crew are still outside.
-const HOLD_S = path.segs[2].start + (212 - 56);
-
-function buildPath(pts) {
-  const segs = [];
-  let total = 0;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
-    const len = Math.hypot(bx - ax, by - ay);
-    segs.push({ ax, ay, dx: (bx - ax) / len, dy: (by - ay) / len, len, start: total });
-    total += len;
-  }
-  return {
-    segs, total,
-    // Position and heading at distance s along the path (extrapolates past both ends).
-    pointAt(s) {
-      let seg = segs[0];
-      if (s > 0) {
-        seg = segs[segs.length - 1];
-        for (const g of segs) if (s < g.start + g.len) { seg = g; break; }
-      }
-      const t = s - seg.start;
-      return { x: seg.ax + seg.dx * t, y: seg.ay + seg.dy * t, dx: seg.dx, dy: seg.dy };
-    },
-  };
-}
-
-// ---------------------------------------------------------------- map layout
+// ---------------------------------------------------------------- maps
 function rng(seed) {
   let s = seed >>> 0;
   return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
 }
 
-// Each house faces the road; its bin waits on the pavement in front of it.
-const houses = (() => {
-  const r = rng(7);
-  const list = [];
-  const add = (x, y, w, h, face, bx, by) =>
-    list.push({ x, y, w, h, face, roof: ROOFS[Math.floor(r() * ROOFS.length)],
-                bin: r() < 0.8 ? { x: bx, y: by } : null });
-  for (let i = 0; i < 5; i++) {
-    const y = 84 + 32 * i;
-    add(6, y, 30, 26, 'right', 44, y + 13);     // left street, outer side
-    add(284, y, 30, 26, 'left', 276, y + 13);   // right street, outer side
+// A map is a network of named nodes joined by straight, axis-aligned roads. The lorry
+// starts at node `in` and the round ends at node `out`. Nodes where two roads meet are
+// corners (followed automatically); three or more make a junction (steered by indicator).
+const MAPS = [
+  buildMap({
+    name: 'U-SHAPED STREET',
+    roadHalf: 16, bandHalf: 24,      // half widths: tarmac, and tarmac plus pavements
+    holdBack: 68,                    // how far before `out` the lorry waits for its crew
+    nodes: { in: [64, 256], a: [64, 56], b: [256, 56], out: [256, 280] },
+    roads: ['in a', 'a b', 'b out'],
+    seed: 7, binChance: 0.8,
+    garden: { left: 6, right: 6, up: 6, down: 4 },
+    addHouses(add) {
+      for (let i = 0; i < 5; i++) {
+        const y = 84 + 32 * i;
+        add(6, y, 30, 26, 'right', 44, y + 13);     // left street, outer side
+        add(284, y, 30, 26, 'left', 276, y + 13);   // right street, outer side
+      }
+      for (let i = 0; i < 4; i++) {
+        const y = 116 + 32 * i;
+        add(92, y, 28, 26, 'left', 84, y + 13);     // left street, inner side
+        add(200, y, 28, 26, 'right', 236, y + 13);  // right street, inner side
+      }
+      for (let i = 0; i < 7; i++) {
+        const x = 44 + 34 * i;
+        add(x, 4, 28, 26, 'down', x + 14, 36);      // top street, outer side
+      }
+      for (const x of [92, 128, 164, 200]) add(x, 84, 28, 24, 'up', x + 14, 76); // top street, inner
+    },
+    // centre-line dashes: [x, y, length], none in the corner squares
+    dashesDown: [[64, 76, 124], [256, 76, 124]],
+    dashesAcross: [[84, 56, 152]],
+    drawMarkings(g) {
+      drawText(g, 'IN', 61, 226, C.dash);
+      drawText(g, 'OUT', 251, 226, C.dash);
+      rect(g, 63, 210, 2, 8, C.dash);                                          // up arrow (in)
+      for (let i = 0; i < 3; i++) rect(g, 63 - i, 208 + i, 2 + 2 * i, 1, C.dash);
+      rect(g, 255, 208, 2, 8, C.dash);                                         // down arrow (out)
+      for (let i = 0; i < 3; i++) rect(g, 255 - i, 218 - i, 2 + 2 * i, 1, C.dash);
+    },
+    ponds: [[144, 152, 32, 20]],
+    trees: [[134, 124], [186, 122], [132, 196], [190, 202], [160, 224], [136, 226],
+            [184, 228], [20, 52], [300, 58], [22, 70], [160, 126]],
+  }),
+  buildMap({
+    name: 'LOOP THE LOOPS',
+    roadHalf: 12, bandHalf: 18,
+    holdBack: 48,
+    nodes: {
+      in: [-16, 120], a: [64, 120], b: [112, 120], c: [208, 120], d: [256, 120], out: [344, 120],
+      a2: [64, 40], c2: [208, 40],       // upper loop, joins the main road at a and c
+      b2: [112, 200], d2: [256, 200],    // lower loop, joins the main road at b and d
+    },
+    roads: ['in a', 'a b', 'b c', 'c d', 'd out', 'a a2', 'a2 c2', 'c2 c', 'b b2', 'b2 d2', 'd2 d'],
+    seed: 11, binChance: 0.7,
+    garden: { left: 3, right: 3, up: 3, down: 3 },
+    addHouses(add) {
+      for (let i = 0; i < 6; i++) {
+        const x = 28 * i;
+        add(50 + x, 2, 22, 17, 'down', 61 + x, 25);       // upper loop, outer side
+        add(98 + x, 221, 22, 17, 'up', 109 + x, 215);     // lower loop, outer side
+      }
+      for (let i = 0; i < 4; i++) {
+        const x = 26 * i;
+        add(86 + x, 61, 22, 17, 'up', 97 + x, 55);        // inside the upper loop
+        add(86 + x, 82, 22, 17, 'down', 97 + x, 105);     // main road, north side
+        add(134 + x, 141, 22, 17, 'up', 145 + x, 135);    // main road, south side
+        add(134 + x, 162, 22, 17, 'down', 145 + x, 185);  // inside the lower loop
+      }
+      for (let i = 0; i < 3; i++) {
+        const y = 22 * i;
+        add(23, 34 + y, 20, 18, 'right', 49, 43 + y);     // upper loop, left end
+        add(229, 34 + y, 20, 18, 'left', 223, 43 + y);    // upper loop, right end
+        add(71, 144 + y, 20, 18, 'right', 97, 153 + y);   // lower loop, left end
+        add(277, 144 + y, 20, 18, 'left', 271, 153 + y);  // lower loop, right end
+      }
+      for (const x of [254, 284]) add(x, 82, 22, 17, 'down', x + 11, 105);  // by the exit
+      for (const x of [10, 40]) add(x, 141, 22, 17, 'up', x + 11, 135);     // by the entrance
+    },
+    dashesDown: [[64, 58, 42], [208, 58, 42], [112, 142, 42], [256, 142, 42]],
+    dashesAcross: [[34, 120, 14], [82, 120, 14], [130, 120, 62], [226, 120, 14], [274, 120, 14],
+                   [82, 40, 110], [130, 200, 110]],
+    drawMarkings(g) {
+      drawText(g, 'IN', 6, 118, C.dash);
+      drawText(g, 'OUT', 304, 118, C.dash);
+      for (const x of [18, 290]) {                                             // right arrows
+        rect(g, x, 119, 8, 2, C.dash);
+        for (let i = 0; i < 3; i++) rect(g, x + 9 - i, 119 - i, 1, 2 + 2 * i, C.dash);
+      }
+    },
+    ponds: [[268, 24, 36, 22], [12, 184, 38, 24]],
+    trees: [[260, 14], [312, 18], [262, 58], [286, 62], [310, 56], [10, 12], [32, 16], [10, 46], [8, 74],
+            [10, 170], [34, 172], [58, 180], [64, 214], [82, 228], [40, 226], [14, 224],
+            [306, 150], [308, 178], [306, 210], [292, 228]],
+  }),
+  buildMap({
+    name: 'CROSSROADS',
+    roadHalf: 12, bandHalf: 18,
+    holdBack: 40,
+    // a three by three grid: in at the bottom left, out at the top right
+    nodes: {
+      in: [64, 256], out: [256, -24],
+      a1: [64, 40], b1: [160, 40], c1: [256, 40],
+      a2: [64, 120], b2: [160, 120], c2: [256, 120],
+      a3: [64, 200], b3: [160, 200], c3: [256, 200],
+    },
+    roads: ['in a3', 'c1 out', 'a1 b1', 'b1 c1', 'a2 b2', 'b2 c2', 'a3 b3', 'b3 c3',
+            'a1 a2', 'a2 a3', 'b1 b2', 'b2 b3', 'c1 c2', 'c2 c3'],
+    seed: 3, binChance: 0.7,
+    garden: { left: 3, right: 3, up: 3, down: 3 },
+    addHouses(add) {
+      for (let i = 0; i < 7; i++) {
+        const x = 27 * i;
+        add(50 + x, 2, 22, 17, 'down', 61 + x, 25);       // top street, outer side
+        add(88 + x, 221, 22, 17, 'up', 99 + x, 215);      // bottom street, outer side
+      }
+      for (const y of [32, 54, 76, 108, 130, 162, 184, 206]) add(23, y, 20, 18, 'right', 49, y + 9);
+      for (const y of [10, 32, 54, 86, 108, 130, 162, 184]) add(277, y, 20, 18, 'left', 271, y + 9);
+      // three blocks of houses; the fourth, top right, is a park
+      for (const [x, y] of [[87, 61], [87, 141], [183, 141]]) {
+        for (const hx of [x, x + 28]) {
+          add(hx, y, 22, 17, 'up', hx + 11, y - 6);
+          add(hx, y + 21, 22, 17, 'down', hx + 11, y + 44);
+        }
+      }
+    },
+    dashesDown: [[64, 58, 42], [160, 58, 42], [256, 58, 42], [64, 142, 42], [160, 142, 42], [256, 142, 42]],
+    dashesAcross: [[82, 40, 58], [178, 40, 58], [82, 120, 58], [178, 120, 58], [82, 200, 58], [178, 200, 58]],
+    drawMarkings(g) {
+      drawText(g, 'IN', 61, 231, C.dash);
+      drawText(g, 'OUT', 251, 17, C.dash);
+      for (const [x, y] of [[63, 218], [255, 4]]) {                            // up arrows
+        rect(g, x, y + 2, 2, 8, C.dash);
+        for (let i = 0; i < 3; i++) rect(g, x - i, y + i, 2 + 2 * i, 1, C.dash);
+      }
+    },
+    ponds: [[191, 69, 34, 22]],
+    trees: [[184, 64], [232, 64], [184, 96], [232, 96], [208, 63], [208, 96],
+            [10, 14], [30, 14], [8, 60], [10, 100], [8, 146], [12, 180], [8, 220],
+            [308, 24], [312, 70], [306, 104], [312, 150], [306, 186], [288, 222], [310, 226]],
+  }),
+];
+let mapIndex = 0;
+
+function buildMap(def) {
+  const m = { ...def, best: 0, houses: [], links: {}, background: null };
+  for (const n in m.nodes) m.links[n] = [];
+  for (const road of m.roads) {
+    const [p, q] = road.split(' ');
+    m.links[p].push(q); m.links[q].push(p);
   }
-  for (let i = 0; i < 4; i++) {
-    const y = 116 + 32 * i;
-    add(92, y, 28, 26, 'left', 84, y + 13);     // left street, inner side
-    add(200, y, 28, 26, 'right', 236, y + 13);  // right street, inner side
+  m.roadRects = m.roads.map(r => roadRect(m, r, m.roadHalf));
+  m.bandRects = m.roads.map(r => roadRect(m, r, m.bandHalf));
+  m.nav = buildNav(m.bandRects);
+
+  // Each house faces the road; its bin waits on the pavement in front of it.
+  const r = rng(m.seed);
+  m.addHouses((x, y, w, h, face, bx, by) =>
+    m.houses.push({ x, y, w, h, face, garden: m.garden[face], roof: ROOFS[Math.floor(r() * ROOFS.length)],
+                    bin: r() < m.binChance ? { x: bx, y: by } : null }));
+  return m;
+}
+
+// Rectangle [x0, y0, x1, y1] covered by a road, squared off at its nodes. The ends at `in`
+// and `out` run on well past the screen, because crew can be behind the lorry out there.
+function roadRect(m, road, half) {
+  const pts = road.split(' ').map(n => ({ n, x: m.nodes[n][0], y: m.nodes[n][1] }));
+  const across = pts[0].y === pts[1].y;
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const { n, x, y } of pts) {
+    const along = n === 'in' || n === 'out' ? 48 : half;
+    const hx = across ? along : half, hy = across ? half : along;
+    box[0] = Math.min(box[0], x - hx); box[1] = Math.min(box[1], y - hy);
+    box[2] = Math.max(box[2], x + hx); box[3] = Math.max(box[3], y + hy);
   }
-  for (let i = 0; i < 7; i++) {
-    const x = 44 + 34 * i;
-    add(x, 4, 28, 26, 'down', x + 14, 36);      // top street, outer side
+  return box;
+}
+
+// Unit vector from one node to a neighbouring one.
+function heading(m, from, to) {
+  const [ax, ay] = m.nodes[from], [bx, by] = m.nodes[to];
+  return { dx: Math.sign(bx - ax), dy: Math.sign(by - ay) };
+}
+
+const isJunction = (m, node) => m.links[node].length > 2;
+
+// Ways out of `node` for a lorry arriving from `from`: { left, right, straight } (driver's
+// view). It never makes a U-turn and never leaves by the entrance.
+function waysOn(m, from, node) {
+  const h = heading(m, from, node), ways = {};
+  for (const next of m.links[node]) {
+    if (next === from || next === 'in') continue;
+    const o = heading(m, node, next);
+    const cross = h.dx * o.dy - h.dy * o.dx;      // y points down, so positive is a right turn
+    ways[cross > 0 ? 'right' : cross < 0 ? 'left' : 'straight'] = next;
   }
-  for (const x of [92, 128, 164, 200]) add(x, 84, 28, 24, 'up', x + 14, 76); // top street, inner
-  return list;
-})();
+  return ways;
+}
+
+// ---------------------------------------------------------------- walking routes
+// Crew can walk anywhere on the roads and pavements. The shortest walk is either a
+// straight line or bends only at the inside corners of the streets.
+function buildNav(rects) {
+  const inside = (x, y) => rects.some(r => x > r[0] && x < r[2] && y > r[1] && y < r[3]);
+
+  // Is the straight line from a to b entirely on the streets?
+  function clear(a, b) {
+    const E = 0.01, spans = [];
+    for (const r of rects) {
+      let t0 = 0, t1 = 1;
+      for (const [p, d, lo, hi] of [[a.x, b.x - a.x, r[0] - E, r[2] + E], [a.y, b.y - a.y, r[1] - E, r[3] + E]]) {
+        if (Math.abs(d) < 1e-9) { if (p < lo || p > hi) t1 = -1; continue; }
+        const u = (lo - p) / d, v = (hi - p) / d;
+        t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+      }
+      if (t0 <= t1) spans.push([t0, t1]);
+    }
+    spans.sort((p, q) => p[0] - q[0]);
+    let reach = 0;
+    for (const [t0, t1] of spans) { if (t0 > reach + 1e-9) break; reach = Math.max(reach, t1); }
+    return spans.length > 0 && spans[0][0] <= 0 && reach >= 1;
+  }
+
+  // Inside corners: exactly one of the four quadrants around the point is off the street.
+  // The turning point sits 2px out from the corner so crew don't brush the gardens.
+  const corners = [];
+  const xs = new Set(rects.flatMap(r => [r[0], r[2]])), ys = new Set(rects.flatMap(r => [r[1], r[3]]));
+  for (const x of xs) for (const y of ys) {
+    const off = [[-1, -1], [1, -1], [-1, 1], [1, 1]].filter(([i, j]) => !inside(x + i, y + j));
+    if (off.length === 1) corners.push({ x: x - 2 * off[0][0], y: y - 2 * off[0][1] });
+  }
+
+  // All-pairs shortest walks between corners (Floyd-Warshall).
+  const n = corners.length, D = [], via = [];
+  const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  for (let i = 0; i < n; i++) {
+    D.push(corners.map((c, j) => (i === j ? 0 : clear(corners[i], c) ? gap(corners[i], c) : Infinity)));
+    via.push(corners.map((c, j) => j));
+  }
+  for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++)
+    if (D[i][k] + D[k][j] < D[i][j] - 1e-9) { D[i][j] = D[i][k] + D[k][j]; via[i][j] = via[i][k]; }
+
+  // Shortest walk from a to b: its length and the points to pass through, ending with b.
+  return function walk(a, b) {
+    const straight = { dist: gap(a, b), pts: [b] };
+    if (clear(a, b)) return straight;
+    const starts = [], ends = [];
+    corners.forEach((c, i) => {
+      if (clear(a, c)) starts.push([i, gap(a, c)]);
+      if (clear(c, b)) ends.push([i, gap(c, b)]);
+    });
+    let best = Infinity, from = -1, to = -1;
+    for (const [i, di] of starts) for (const [j, dj] of ends)
+      if (di + D[i][j] + dj < best) { best = di + D[i][j] + dj; from = i; to = j; }
+    if (from < 0) return straight;
+    const pts = [corners[from]];
+    while (from !== to) { from = via[from][to]; pts.push(corners[from]); }
+    pts.push(b);
+    return { dist: best, pts };
+  };
+}
+
+// ---------------------------------------------------------------- the lorry's route
+// The roads driven so far plus the one the lorry is on. It grows at every node, so the
+// lorry's position is still a single distance `s`, and the crew's spot behind it follows
+// the way it really came.
+function newRoute(m) {
+  const route = {
+    segs: [], total: 0, from: null, to: 'in',
+    extend(next) {
+      const [ax, ay] = m.nodes[route.to], [bx, by] = m.nodes[next];
+      const len = Math.hypot(bx - ax, by - ay);
+      route.segs.push({ ax, ay, ...heading(m, route.to, next), len, start: route.total });
+      route.total += len;
+      route.from = route.to; route.to = next;
+    },
+    // Position and heading at distance s along the route (extrapolates past both ends).
+    pointAt(s) {
+      const segs = route.segs;
+      let i = segs.length - 1;
+      while (i > 0 && s < segs[i].start) i--;
+      const seg = segs[i], t = s - seg.start;
+      return { x: seg.ax + seg.dx * t, y: seg.ay + seg.dy * t, dx: seg.dx, dy: seg.dy };
+    },
+  };
+  route.extend(m.links.in[0]);
+  return route;
+}
 
 // ---------------------------------------------------------------- bitmap font (3x5)
 const FONT = {};
@@ -109,6 +344,7 @@ const FONT = {};
     ':': '000 010 000 010 000', '/': '001 001 010 100 100', '.': '000 000 000 000 010',
     '!': '010 010 010 000 010', '-': '000 000 111 000 000', '?': '110 001 010 000 010',
     ',': '000 000 000 010 100', '(': '010 100 100 100 010', ')': '010 001 001 001 010',
+    '<': '001 010 100 010 001', '>': '100 010 001 010 100',
     '+': '000 010 111 010 000', "'": '010 010 000 000 000', ' ': '000 000 000 000 000',
   };
   for (const k in g) FONT[k] = g[k].split(' ');
@@ -161,7 +397,7 @@ function drawSprite(ctx, rows, x, y, pal) {
 function rect(ctx, x, y, w, h, colour) { ctx.fillStyle = colour; ctx.fillRect(x, y, w, h); }
 
 // ---------------------------------------------------------------- static background
-function renderBackground() {
+function renderBackground(m) {
   const cv = document.createElement('canvas');
   cv.width = W; cv.height = MAP_H;
   const g = cv.getContext('2d');
@@ -171,40 +407,45 @@ function renderBackground() {
   for (let i = 0; i < 700; i++)
     rect(g, Math.floor(r() * W), Math.floor(r() * MAP_H), 1, 1, r() < 0.6 ? C.grassDark : C.grassLight);
 
-  // pavements, with a paving grid
-  const paves = [[40, 32, 48, 208], [40, 32, 240, 48], [232, 32, 48, 208]];
-  for (const [x, y, w, h] of paves) rect(g, x, y, w, h, C.pave);
-  for (const [x, y, w, h] of paves) {
-    for (let px = x; px < x + w; px += 8) rect(g, px, y, 1, h, C.paveLine);
-    for (let py = y; py < y + h; py += 8) rect(g, x, py, w, 1, C.paveLine);
+  // pavements with a paving grid, then kerbs, then roads
+  const fill = ([x0, y0, x1, y1], grow, colour) =>
+    rect(g, x0 - grow, y0 - grow, x1 - x0 + 2 * grow, y1 - y0 + 2 * grow, colour);
+  for (const b of m.bandRects) fill(b, 0, C.pave);
+  for (const [x0, y0, x1, y1] of m.bandRects) {
+    for (let px = Math.ceil(x0 / 8) * 8; px < x1; px += 8) rect(g, px, y0, 1, y1 - y0, C.paveLine);
+    for (let py = Math.ceil(y0 / 8) * 8; py < y1; py += 8) rect(g, x0, py, x1 - x0, 1, C.paveLine);
   }
+  for (const b of m.roadRects) fill(b, 1, C.kerb);
+  for (const b of m.roadRects) fill(b, 0, C.road);
 
-  // kerbs then roads
-  rect(g, 47, 39, 34, 201, C.kerb); rect(g, 47, 39, 226, 34, C.kerb); rect(g, 239, 39, 34, 201, C.kerb);
-  rect(g, 48, 40, 32, 200, C.road); rect(g, 48, 40, 224, 32, C.road); rect(g, 240, 40, 32, 200, C.road);
+  for (const [x, y, len] of m.dashesDown) for (let i = 0; i < len; i += 8) rect(g, x - 1, y + i, 2, 4, C.dash);
+  for (const [x, y, len] of m.dashesAcross) for (let i = 0; i < len; i += 8) rect(g, x + i, y - 1, 4, 2, C.dash);
+  drawGiveWayLines(g, m);
+  m.drawMarkings(g);
 
-  // centre-line dashes (none in the corner squares)
-  for (let y = 76; y < 200; y += 8) { rect(g, 63, y, 2, 4, C.dash); rect(g, 255, y, 2, 4, C.dash); }
-  for (let x = 84; x < 236; x += 8) rect(g, x, 55, 4, 2, C.dash);
-
-  // road markings at the entrance and exit
-  drawText(g, 'IN', 61, 226, C.dash);
-  drawText(g, 'OUT', 251, 226, C.dash);
-  rect(g, 63, 210, 2, 8, C.dash);                                          // up arrow (in)
-  for (let i = 0; i < 3; i++) rect(g, 63 - i, 208 + i, 2 + 2 * i, 1, C.dash);
-  rect(g, 255, 208, 2, 8, C.dash);                                         // down arrow (out)
-  for (let i = 0; i < 3; i++) rect(g, 255 - i, 218 - i, 2 + 2 * i, 1, C.dash);
-
-  // park in the middle of the U
-  rect(g, 143, 151, 34, 22, C.treeDark);
-  rect(g, 144, 152, 32, 20, C.water);
-  rect(g, 148, 156, 8, 1, C.waterLight); rect(g, 162, 164, 10, 1, C.waterLight);
-  const trees = [[134, 124], [186, 122], [132, 196], [190, 202], [160, 224], [136, 226],
-                 [184, 228], [20, 52], [300, 58], [22, 70], [160, 126]];
-  for (const [x, y] of trees) drawTree(g, x, y);
-
-  for (const h of houses) drawHouse(g, h);
+  for (const [x, y, w, h] of m.ponds) {
+    rect(g, x - 1, y - 1, w + 2, h + 2, C.treeDark);
+    rect(g, x, y, w, h, C.water);
+    rect(g, x + 4, y + 4, 8, 1, C.waterLight); rect(g, x + 18, y + 12, 10, 1, C.waterLight);
+  }
+  for (const [x, y] of m.trees) drawTree(g, x, y);
+  for (const h of m.houses) drawHouse(g, h);
   return cv;
+}
+
+// A dotted line across the driver's side wherever the lorry can't go straight on.
+function drawGiveWayLines(g, m) {
+  for (const node in m.nodes) {
+    if (!isJunction(m, node)) continue;
+    for (const from of m.links[node]) {
+      if (from === 'in' || from === 'out' || waysOn(m, from, node).straight) continue;
+      const h = heading(m, from, node), [x, y] = m.nodes[node], back = m.roadHalf + 2;
+      for (let i = 1; i < m.roadHalf; i += 3) {
+        const side = i + 1;      // to the driver's left, which is (dy, -dx)
+        rect(g, x - h.dx * back + h.dy * side - 1, y - h.dy * back - h.dx * side - 1, 2, 2, C.dash);
+      }
+    }
+  }
 }
 
 function drawTree(g, x, y) {
@@ -215,13 +456,14 @@ function drawTree(g, x, y) {
 }
 
 function drawHouse(g, h) {
-  const { x, y, w, h: hh, face, roof } = h;
+  const { x, y, w, h: hh, face, roof, garden } = h;
+  const cx = x + Math.floor(w / 2), cy = y + Math.floor(hh / 2);
   // garden path from the front door to the pavement
   const pw = 4;
-  if (face === 'right') rect(g, x + w, y + hh / 2 - pw / 2, 6, pw, C.path);
-  if (face === 'left') rect(g, x - 6, y + hh / 2 - pw / 2, 6, pw, C.path);
-  if (face === 'down') rect(g, x + w / 2 - pw / 2, y + hh, pw, 4, C.path);
-  if (face === 'up') rect(g, x + w / 2 - pw / 2, y - 6, pw, 6, C.path);
+  if (face === 'right') rect(g, x + w, cy - pw / 2, garden, pw, C.path);
+  if (face === 'left') rect(g, x - garden, cy - pw / 2, garden, pw, C.path);
+  if (face === 'down') rect(g, cx - pw / 2, y + hh, pw, garden, C.path);
+  if (face === 'up') rect(g, cx - pw / 2, y - garden, pw, garden, C.path);
 
   rect(g, x + 2, y + 2, w, hh, C.shadow);
   rect(g, x, y, w, hh, roof.dark);
@@ -241,28 +483,31 @@ function drawHouse(g, h) {
   // chimney
   rect(g, x + 4, y + 3, 4, 4, C.brick); rect(g, x + 5, y + 4, 2, 2, '#222');
   // front door on the road side
-  if (face === 'right') rect(g, x + w - 1, y + hh / 2 - 2, 1, 4, C.door);
-  if (face === 'left') rect(g, x, y + hh / 2 - 2, 1, 4, C.door);
-  if (face === 'down') rect(g, x + w / 2 - 2, y + hh - 1, 4, 1, C.door);
-  if (face === 'up') rect(g, x + w / 2 - 2, y, 4, 1, C.door);
+  if (face === 'right') rect(g, x + w - 1, cy - 2, 1, 4, C.door);
+  if (face === 'left') rect(g, x, cy - 2, 1, 4, C.door);
+  if (face === 'down') rect(g, cx - 2, y + hh - 1, 4, 1, C.door);
+  if (face === 'up') rect(g, cx - 2, y, 4, 1, C.door);
 }
 
 // ---------------------------------------------------------------- game state
 const keys = { space: false };
 let G = null;
-let hiScore = 0;
 
 function freshState(mode) {
+  const map = MAPS[mapIndex];
   return {
+    map,
+    route: newRoute(map),
     mode,                     // 'title' | 'play' | 'over'
     t: 0,
     ready: READY_TIME,
-    lorry: { s: 0, stopped: true },
+    // indicator: null | 'left' | 'right'; waiting: at a junction with no way chosen
+    lorry: { s: 0, stopped: true, indicator: null, waiting: false },
     workers: [0, 1, 2, 3].map(id => ({
       id, state: 'aboard', x: 0, y: 0, bin: null, timer: 0, progress: 0,
       atDock: false, moving: false, face: 1,
     })),
-    bins: houses.filter(h => h.bin).map(h => ({
+    bins: map.houses.filter(h => h.bin).map(h => ({
       x: h.bin.x, y: h.bin.y, full: true, claimedBy: null, carried: false,
     })),
     emptied: 0,
@@ -273,13 +518,25 @@ function freshState(mode) {
 
 function newGame() { G = freshState('play'); }
 
+// Change the map from the title screen.
+function chooseMap(step) {
+  mapIndex = (mapIndex + step + MAPS.length) % MAPS.length;
+  G = freshState('title');
+}
+
+// Arrow keys: switch an indicator on, or off again if it is already on.
+function indicate(side) {
+  if (G.mode !== 'play') return;
+  G.lorry.indicator = G.lorry.indicator === side ? null : side;
+}
+
 function flash(msg) { G.msg = msg; G.msgT = 1.6; }
 
 function isStopped() { return G.lorry.stopped || keys.space; }
 
 // Crew get on and off at the back of the lorry; each has a slightly different spot.
 function dockPoint(id) {
-  const p = path.pointAt(G.lorry.s - DOCK_BACK);
+  const p = G.route.pointAt(G.lorry.s - DOCK_BACK);
   const off = (id - 1.5) * 3;
   return { x: p.x - p.dy * off, y: p.y + p.dx * off };
 }
@@ -294,7 +551,7 @@ function dispatch(id) {
   let best = null, bestD = Infinity;
   for (const b of G.bins) {
     if (!b.full || b.claimedBy) continue;
-    const dd = Math.hypot(b.x - d.x, b.y - d.y);
+    const dd = G.map.nav(d, b).dist;      // shortest walk along the streets
     if (dd < bestD) { bestD = dd; best = b; }
   }
   if (!best) { flash('NO FULL BINS LEFT'); sfx('err'); return false; }
@@ -304,12 +561,19 @@ function dispatch(id) {
   return true;
 }
 
+// Walk towards (tx, ty) along the streets; true on arrival.
 function moveTo(w, tx, ty, dt) {
-  const dx = tx - w.x, dy = ty - w.y, d = Math.hypot(dx, dy), step = WORKER_SPEED * dt;
-  if (Math.abs(dx) > 0.2) w.face = dx < 0 ? -1 : 1;
-  if (d <= step) { w.x = tx; w.y = ty; w.moving = d > 0.05; return true; }
-  w.x += (dx / d) * step; w.y += (dy / d) * step; w.moving = true;
-  return false;
+  let step = WORKER_SPEED * dt;
+  const { dist, pts } = G.map.nav(w, { x: tx, y: ty });
+  w.moving = dist > 0.05;
+  for (const p of pts) {
+    const dx = p.x - w.x, dy = p.y - w.y, d = Math.hypot(dx, dy);
+    if (Math.abs(dx) > 0.2) w.face = dx < 0 ? -1 : 1;
+    if (d > step) { w.x += (dx / d) * step; w.y += (dy / d) * step; return false; }
+    w.x = p.x; w.y = p.y;
+    step -= d;
+  }
+  return true;
 }
 
 function updateWorker(w, dt) {
@@ -356,38 +620,65 @@ function updateWorker(w, dt) {
   }
 }
 
+// The node the lorry will take after the one ahead, or null if it has to wait there.
+// At a junction it turns the way it is indicating if it can, and otherwise goes straight on.
+function nextNode() {
+  const { map, route, lorry } = G;
+  const ways = waysOn(map, route.from, route.to);
+  if (!isJunction(map, route.to)) return Object.values(ways)[0];   // a corner: just follow it
+  return ways[lorry.indicator] || ways.straight || null;
+}
+
+function driveLorry(dt) {
+  const L = G.lorry, route = G.route;
+  let limit = Infinity;
+  L.waiting = false;
+  if (route.to === 'out') {
+    // The lorry waits at the exit for any crew still outside.
+    if (G.workers.some(w => w.state !== 'aboard')) limit = route.total - G.map.holdBack;
+  } else if (!nextNode()) {
+    // Wait at the give-way line, or in the junction if the indicator was cancelled after it.
+    const line = route.total - (G.map.roadHalf + 3 + LORRY_NOSE);
+    limit = L.s <= line ? line : route.total;
+    L.waiting = L.s >= limit;
+  }
+  L.stopped = keys.space || L.s >= limit;
+  if (L.stopped) return;
+
+  L.s = Math.min(L.s + LORRY_SPEED * dt, limit);
+  while (route.to !== 'out' && L.s >= route.total) {
+    const next = nextNode();
+    if (!next) break;
+    const turning = isJunction(G.map, route.to) && next !== waysOn(G.map, route.from, route.to).straight;
+    route.extend(next);
+    if (turning) L.indicator = null;
+  }
+}
+
 function update(dt) {
   if (!G || G.mode !== 'play') return;
   G.t += dt;
   if (G.msgT > 0) G.msgT -= dt;
 
   const L = G.lorry;
-  const allAboard = G.workers.every(w => w.state === 'aboard');
   if (G.ready > 0) {
     G.ready -= dt;
     L.stopped = true;
   } else {
-    // The lorry waits at the exit for any crew still outside.
-    const hold = !allAboard && L.s >= HOLD_S;
-    L.stopped = keys.space || hold;
-    if (!L.stopped) {
-      let ns = L.s + LORRY_SPEED * dt;
-      if (!allAboard && L.s < HOLD_S) ns = Math.min(ns, HOLD_S);
-      L.s = ns;
-    }
+    driveLorry(dt);
   }
 
   for (const w of G.workers) updateWorker(w, dt);
 
-  if (L.s >= path.total) endGame();
+  if (G.route.to === 'out' && L.s >= G.route.total) endGame();
 }
 
 function endGame() {
   const total = G.bins.length;
   const pct = G.emptied / total;
   const rating = pct === 1 ? 'BIN BOSS!' : pct >= 0.75 ? 'TOP TIPPER' : pct >= 0.5 ? 'NOT RUBBISH' : 'WASTED';
-  const isBest = G.emptied > hiScore;
-  hiScore = Math.max(hiScore, G.emptied);
+  const isBest = G.emptied > G.map.best;
+  G.map.best = Math.max(G.map.best, G.emptied);
   G.result = { total, emptied: G.emptied, missed: total - G.emptied, time: G.t, rating, isBest };
   G.mode = 'over';
   sfx('end');
@@ -424,17 +715,15 @@ function sfx(kind) {
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 ctx.imageSmoothingEnabled = false;
-const background = renderBackground();
 
 function render() {
   ctx.save();
   ctx.translate(0, HUD_H);
-  ctx.drawImage(background, 0, 0);
-  if (G) {
-    drawBins();
-    drawLorry();
-    drawWorkers();
-  }
+  if (!G.map.background) G.map.background = renderBackground(G.map);
+  ctx.drawImage(G.map.background, 0, 0);
+  drawBins();
+  drawLorry();
+  drawWorkers();
   ctx.restore();
   drawHud();
   if (G.mode === 'title') drawTitle();
@@ -456,8 +745,10 @@ function drawBins() {
   }
 }
 
+const blinkOn = () => Math.floor(G.t * 5) % 2 === 0;
+
 function drawLorry() {
-  const p = path.pointAt(G.lorry.s);
+  const p = G.route.pointAt(G.lorry.s);
   ctx.save();
   ctx.translate(Math.round(p.x), Math.round(p.y));
   ctx.rotate(Math.atan2(p.dy, p.dx));
@@ -473,6 +764,10 @@ function drawLorry() {
   rect(ctx, 10, -5, 2, 10, '#7fc8ff');                                    // windscreen
   const flashOn = G.lorry.stopped && G.mode === 'play' && Math.floor(G.t * 4) % 2 === 0;
   rect(ctx, 7, -1, 2, 2, flashOn ? '#ffb300' : '#8a5a00');                // beacon
+  if (G.lorry.indicator && blinkOn()) {                                   // indicators, front and rear
+    const y = G.lorry.indicator === 'left' ? -9 : 6;
+    for (const x of [10, -14]) { rect(ctx, x, y, 4, 3, '#ff9100'); rect(ctx, x + 1, y + 1, 2, 1, '#fff3c4'); }
+  }
   ctx.restore();
 }
 
@@ -511,10 +806,17 @@ function drawHud() {
   drawText(ctx, `BINS ${String(G.emptied).padStart(2, '0')}/${total}`, 4, 2, C.white);
   const secs = Math.floor(G.t);
   drawText(ctx, `TIME ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`, 64, 2, C.white);
-  drawText(ctx, `BEST ${String(hiScore).padStart(2, '0')}`, 124, 2, C.grey);
+  drawText(ctx, `BEST ${String(G.map.best).padStart(2, '0')}`, 124, 2, C.grey);
   if (G.mode === 'play') {
-    const [txt, col] = G.lorry.stopped ? ['LORRY STOPPED', C.orange] : ['LORRY MOVING', C.green];
-    drawText(ctx, txt, W - 4 - textWidth(txt), 2, col);
+    // status between two indicator arrows; when waiting, the arrows show the possible turns
+    const L = G.lorry;
+    const [txt, col] = L.waiting ? ['INDICATE!', C.yellow]
+      : L.stopped ? ['LORRY STOPPED', C.orange] : ['LORRY MOVING', C.green];
+    const ways = L.waiting ? waysOn(G.map, G.route.from, G.route.to) : {};
+    const arrow = side => (L.indicator === side && blinkOn() ? C.orange : ways[side] ? C.yellow : '#444');
+    drawText(ctx, '<', 246, 2, arrow('left'));
+    drawText(ctx, txt, 254 + Math.round((53 - textWidth(txt)) / 2), 2, col);
+    drawText(ctx, '>', 311, 2, arrow('right'));
   }
   for (const w of G.workers) {
     const x = 4 + w.id * 80;
@@ -544,22 +846,25 @@ function drawMessage(txt) {
 }
 
 function drawTitle() {
-  panel(40, 54, 240, 150);
-  centreText(ctx, 'BIN BOSS', 64, C.green, 4);
-  centreText(ctx, 'THE BINS WONT EMPTY THEMSELVES', 92, C.yellow);
+  panel(40, 44, 240, 176);
+  centreText(ctx, 'BIN BOSS', 53, C.green, 4);
+  centreText(ctx, 'THE BINS WONT EMPTY THEMSELVES', 80, C.yellow);
   const lines = [
     ['HOLD SPACE', 'STOP THE LORRY'],
     ['1 - 4', 'SEND A WORKER FOR A BIN'],
+    ['ARROWS < >', 'INDICATE TO TURN AT JUNCTIONS'],
     ['', 'TIPPING AND BOARDING ONLY'],
     ['', 'HAPPEN WHEN THE LORRY IS'],
     ['', 'STOPPED. CREW WALK SLOWER'],
     ['', 'THAN THE LORRY DRIVES!'],
   ];
   lines.forEach(([k, v], i) => {
-    drawText(ctx, k, 56, 108 + i * 9, C.orange);
-    drawText(ctx, v, 112, 108 + i * 9, C.white);
+    drawText(ctx, k, 52, 94 + i * 9, C.orange);
+    drawText(ctx, v, 104, 94 + i * 9, C.white);
   });
-  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, 'PRESS ENTER TO START', 188, C.green);
+  centreText(ctx, 'CHOOSE A MAP WITH THE ARROW KEYS', 166, C.grey);
+  centreText(ctx, `< ${G.map.name} >`, 178, C.yellow, 2);
+  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, 'PRESS ENTER TO START', 203, C.green);
 }
 
 function drawResults() {
@@ -578,7 +883,8 @@ function drawResults() {
   });
   centreText(ctx, r.rating, 132, r.emptied === r.total ? C.green : C.orange, 2);
   if (r.isBest) centreText(ctx, 'NEW BEST!', 152, C.yellow);
-  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, 'PRESS ENTER TO PLAY AGAIN', 176, C.green);
+  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, 'PRESS ENTER TO PLAY AGAIN', 168, C.green);
+  centreText(ctx, 'ESC TO CHANGE MAP', 179, C.grey);
 }
 
 // ---------------------------------------------------------------- input
@@ -588,6 +894,15 @@ addEventListener('keydown', e => {
   const m = DIGIT.exec(e.code);
   if (m) { e.preventDefault(); if (!e.repeat) dispatch(Number(m[2]) - 1); return; }
   if (e.code === 'Enter' && G.mode !== 'play') { newGame(); return; }
+  if (e.code === 'Escape' && G.mode === 'over') { chooseMap(0); return; }
+  if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+    e.preventDefault();
+    if (e.repeat) return;
+    const left = e.code === 'ArrowLeft';
+    if (G.mode === 'title') chooseMap(left ? -1 : 1);
+    else indicate(left ? 'left' : 'right');
+    return;
+  }
   if (e.code === 'KeyM') muted = !muted;
 });
 addEventListener('keyup', e => { if (e.code === 'Space') keys.space = false; });
@@ -604,7 +919,7 @@ G = freshState('title');
 
 // Hooks for tests and for poking at the game from the console.
 window.BinBoss = {
-  get G() { return G; }, keys, path, HOLD_S, newGame, update, dispatch, dockPoint, render,
+  get G() { return G; }, keys, MAPS, chooseMap, indicate, newGame, update, dispatch, dockPoint, render,
   consts: { LORRY_SPEED, WORKER_SPEED, EMPTY_TIME, STEP },
 };
 
