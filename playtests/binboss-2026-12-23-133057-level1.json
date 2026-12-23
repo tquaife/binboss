@@ -1,0 +1,75 @@
+{
+  "format": 1,
+  "played": "2026-12-23T13:30:57.907Z",
+  "level": 1,
+  "map": "U-SHAPED STREET",
+  "settings": {
+    "map": 0,
+    "fee": 100,
+    "shift": 150,
+    "fine": 2,
+    "overtime": 5,
+    "passShare": 0.75
+  },
+  "lorry": {
+    "name": "CITY HAULER",
+    "cost": 44,
+    "speed": 34
+  },
+  "crew": [
+    {
+      "name": "STEADY",
+      "cost": 12,
+      "speed": 18,
+      "range": 70,
+      "tip": 1,
+      "emptied": 6,
+      "secondsOut": 66.8,
+      "timesPaused": 8
+    },
+    {
+      "name": "STRONG",
+      "cost": 16,
+      "speed": 18,
+      "range": 60,
+      "tip": 0.3,
+      "emptied": 6,
+      "secondsOut": 67.6,
+      "timesPaused": 4
+    },
+    {
+      "name": "SPRINTER",
+      "cost": 18,
+      "speed": 23,
+      "range": 70,
+      "tip": 1,
+      "emptied": 3,
+      "secondsOut": 70.4,
+      "timesPaused": 10
+    }
+  ],
+  "result": {
+    "passed": true,
+    "emptied": 15,
+    "total": 20,
+    "seconds": 100,
+    "secondsStopped": 68.4,
+    "secondsWaiting": 11.9
+  },
+  "money": {
+    "fee": 100,
+    "lorry": 44,
+    "crew": 46,
+    "fines": 10,
+    "overtime": 0,
+    "profit": 0,
+    "savingsBefore": 0,
+    "savingsAfter": 0
+  },
+  "route": [
+    "in",
+    "a",
+    "b",
+    "out"
+  ]
+}

@@ -1,0 +1,100 @@
+{
+  "format": 1,
+  "played": "2026-12-23T13:40:40.224Z",
+  "level": 4,
+  "map": "CROSSROADS",
+  "settings": {
+    "map": 3,
+    "fee": 200,
+    "shift": 120,
+    "fine": 4,
+    "overtime": 20,
+    "passShare": 0.75
+  },
+  "lorry": {
+    "name": "OLD FAITHFUL",
+    "cost": 40,
+    "speed": 24
+  },
+  "crew": [
+    {
+      "name": "STRONG",
+      "cost": 16,
+      "speed": 18,
+      "range": 60,
+      "tip": 0.3,
+      "emptied": 7,
+      "secondsOut": 63.2,
+      "timesPaused": 3
+    },
+    {
+      "name": "SPRINTER",
+      "cost": 18,
+      "speed": 23,
+      "range": 70,
+      "tip": 1,
+      "emptied": 5,
+      "secondsOut": 63.6,
+      "timesPaused": 4
+    },
+    {
+      "name": "RAMBLER",
+      "cost": 18,
+      "speed": 18,
+      "range": "any",
+      "tip": 0.9,
+      "emptied": 6,
+      "secondsOut": 123.9,
+      "timesPaused": 3
+    },
+    {
+      "name": "VETERAN",
+      "cost": 28,
+      "speed": 23,
+      "range": 120,
+      "tip": 0.4,
+      "emptied": 7,
+      "secondsOut": 103.1,
+      "timesPaused": 1
+    }
+  ],
+  "result": {
+    "passed": true,
+    "emptied": 25,
+    "total": 27,
+    "seconds": 163.1,
+    "secondsStopped": 94.6,
+    "secondsWaiting": 3.3
+  },
+  "money": {
+    "fee": 200,
+    "lorry": 40,
+    "crew": 80,
+    "fines": 8,
+    "overtime": 100,
+    "profit": -28,
+    "savingsBefore": 25,
+    "savingsAfter": 0
+  },
+  "route": [
+    "in",
+    "a3",
+    "a2",
+    "b2",
+    "b3",
+    "a3",
+    "a2",
+    "b2",
+    "b3",
+    "c3",
+    "c2",
+    "c1",
+    "b1",
+    "b2",
+    "a2",
+    "a1",
+    "b1",
+    "c1",
+    "out"
+  ]
+}
