@@ -1297,6 +1297,7 @@ function freshState(mode, team = null, binSeed = newBinSeed(), recycling = false
     mode,                     // 'title' | 'hire' | 'play' | 'over' (free play) | 'payslip' (campaign)
     t: 0,
     ready: READY_TIME,
+    paused: false,            // touch only: see pauseGame
     // indicator: null | 'left' | 'right'; waiting: at a junction with no way chosen
     lorry: { s: 0, stopped: true, indicator: null, waiting: false,
              speed: team ? LORRIES[team.lorry].speed : LORRY_SPEED },
@@ -1355,7 +1356,7 @@ function chooseMap(step) {
 
 // Arrow keys: switch an indicator on, or off again if it is already on.
 function indicate(side) {
-  if (G.mode !== 'play') return;
+  if (G.mode !== 'play' || G.paused) return;
   G.lorry.indicator = G.lorry.indicator === side ? null : side;
 }
 
@@ -1400,7 +1401,7 @@ function chooseBags(w, first) {
 // Send worker `id` for the nearest free bin, if it is within their range. Range only limits
 // how far they set out: they always come back, however far away the lorry has gone.
 function dispatch(id) {
-  if (!G || G.mode !== 'play') return false;
+  if (!G || G.mode !== 'play' || G.paused) return false;
   const w = G.workers[id];
   if (!w) { flash(`YOU HAVE NO WORKER ${id + 1}`); sfx('err'); return false; }
   if (w.state !== 'aboard') {                 // a penalty for hammering the number keys
@@ -1410,7 +1411,7 @@ function dispatch(id) {
     sfx('err');
     return false;
   }
-  if (!isStopped()) { flash('STOP THE LORRY FIRST! HOLD SPACE'); sfx('err'); return false; }
+  if (!isStopped()) { flash(`STOP THE LORRY FIRST! HOLD ${touch ? 'STOP' : 'SPACE'}`); sfx('err'); return false; }
   const d = dockPoint(id), { bin: best, dist } = nearestBin(id);
   if (!best) { flash(G.recycling ? 'NO BAGS LEFT' : 'NO FULL BINS LEFT'); sfx('err'); return false; }
   if (dist > w.range) { flash(`TOO FAR FOR WORKER ${id + 1}, GET CLOSER`); sfx('err'); return false; }
@@ -1536,7 +1537,7 @@ function driveLorry(dt) {
 }
 
 function update(dt) {
-  if (!G || G.mode !== 'play') return;
+  if (!G || G.mode !== 'play' || G.paused) return;
   G.t += dt;
   if (G.msgT > 0) G.msgT -= dt;
 
@@ -1760,6 +1761,7 @@ function playtestReport(slip) {
     level: slip.level + 1,
     map: G.map.name,
     binSeed: G.binSeed,          // which houses had bins, see binSpots
+    controls: touch ? 'touch' : 'keys',
     recycling: G.recycling,      // if so, `emptied` and `total` count bags
     settings: { ...G.level, passShare: PASS_SHARE },
     lorry: LORRIES[G.team.lorry],
@@ -1805,6 +1807,14 @@ const SFX = {
   board: [[523, 0.05], [784, 0.08]],
   end: [[523, 0.1], [659, 0.1], [784, 0.1], [1047, 0.25]],
 };
+// Tablets only allow sound once a finger has been lifted, and may stop it when the page is left.
+function unlockSound() {
+  if (window.BINBOSS_TEST || (!touch && !actx)) return;
+  try {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state !== 'running') actx.resume();
+  } catch (e) { /* audio unavailable */ }
+}
 function sfx(kind) {
   if (muted || window.BINBOSS_TEST) return;
   try {
@@ -1848,8 +1858,10 @@ function render() {
   if (G.mode === 'hire') drawHire();
   if (G.mode === 'over') drawResults();
   if (G.mode === 'payslip') drawPaySlip();
-  if (G.mode === 'play' && G.ready > 0) drawBanner(G.recycling ? 'RECYCLING DAY!' : 'READY!', G.recycling ? C.green : C.yellow);
+  if (G.paused) drawBanner('PAUSED', C.yellow);
+  else if (G.mode === 'play' && G.ready > 0) drawBanner(G.recycling ? 'RECYCLING DAY!' : 'READY!', G.recycling ? C.green : C.yellow);
   if (G.mode === 'play' && G.msgT > 0) drawMessage(G.msg);
+  if (touch) syncPads();
 }
 
 function drawBins() {
@@ -1906,6 +1918,9 @@ const STATUS = {
   toHome: ['BACK', C.orange],
 };
 
+// What a worker is up to, and its colour.
+const statusOf = w => ((w.state === 'toLorry' || w.state === 'toHome') && !G.lorry.stopped ? ['CHASE!', C.red] : STATUS[w.state]);
+
 function drawHud() {
   skin.hudBar();
   const total = G.bins.length;
@@ -1932,8 +1947,7 @@ function drawHud() {
   }
   for (const w of G.workers) {
     const x = 4 + w.id * 80;
-    let [txt, col] = STATUS[w.state];
-    if ((w.state === 'toLorry' || w.state === 'toHome') && !G.lorry.stopped) [txt, col] = ['CHASE!', C.red];
+    const [txt, col] = statusOf(w);
     skin.badge(w.id, x, 9, true);
     let tx = x + (skin.smooth ? 7 : 6);
     if (w.name) { drawText(ctx, w.name, tx, 9, C.grey); tx += textWidth(w.name) + 4; }
@@ -1958,7 +1972,7 @@ function drawTitle() {
   centreText(ctx, 'BIN BOSS', 53, C.green, 4);
   centreText(ctx, 'THE BINS WONT EMPTY THEMSELVES', 80, C.yellow);
   const lines = [
-    ['HOLD SPACE', 'STOP THE LORRY'],
+    [touch ? 'HOLD STOP' : 'HOLD SPACE', 'STOP THE LORRY'],
     ['1 - 4', 'SEND A WORKER FOR A BIN'],
     ['ARROWS < >', 'INDICATE TO TURN AT JUNCTIONS'],
     ['', 'TIPPING AND BOARDING ONLY'],
@@ -1974,10 +1988,10 @@ function drawTitle() {
   const started = campaign.level > 0 || campaign.savings > 0;
   centreText(ctx, !onCampaign ? `FREE PLAY: ${freeRecycling ? 'RECYCLING DAY' : 'BIN DAY'}`
     : `LEVEL ${campaign.level + 1} OF ${LEVELS.length}   SAVINGS ${pounds(campaign.savings)}   BEST ${pounds(campaign.best)}`, 180, C.white);
-  if (!onCampaign) centreText(ctx, `UP OR DOWN: CHANGE TO ${freeRecycling ? 'BIN' : 'RECYCLING'} DAY`, 190, C.grey);
-  if (onCampaign && started)
-    centreText(ctx, confirmReset ? 'PRESS N AGAIN TO LOSE THIS CAMPAIGN' : 'N: START A NEW CAMPAIGN', 190, confirmReset ? C.red : C.grey);
-  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, 'PRESS ENTER TO START', 203, C.green);
+  if (!onCampaign && !touch) centreText(ctx, `UP OR DOWN: CHANGE TO ${freeRecycling ? 'BIN' : 'RECYCLING'} DAY`, 190, C.grey);
+  if (onCampaign && started && (confirmReset || !touch))
+    centreText(ctx, confirmReset ? `${touch ? 'TAP' : 'PRESS N'} AGAIN TO LOSE THIS CAMPAIGN` : 'N: START A NEW CAMPAIGN', 190, confirmReset ? C.red : C.grey);
+  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, touch ? 'TAP START' : 'PRESS ENTER TO START', 203, C.green);
 }
 
 // ---- campaign screens
@@ -2030,7 +2044,7 @@ function drawHire() {
   const cost = hireCost(team);
   centreText(ctx, `SAVINGS ${pounds(campaign.savings)}   HIRE ${pounds(cost)}   PROFIT IF PERFECT ${pounds(level.fee - cost)}`,
              193, level.fee < cost ? C.orange : C.yellow);
-  centreText(ctx, note || 'UP AND DOWN: MOVE   ENTER: CHOOSE   ESC: BACK', 234, note ? C.red : C.grey);
+  centreText(ctx, note || (touch ? 'TAP A LORRY AND CREW, THEN START' : 'UP AND DOWN: MOVE   ENTER: CHOOSE   ESC: BACK'), 234, note ? C.red : C.grey);
 }
 
 function drawPaySlip() {
@@ -2055,7 +2069,7 @@ function drawPaySlip() {
   if (s.before + s.profit < 0) centreText(ctx, 'THE REST OF THE DEBT IS WRITTEN OFF', 162, C.grey);
   if (s.last) centreText(ctx, s.isBest ? 'YOUR BEST CAMPAIGN YET!' : `BEST CAMPAIGN ${pounds(campaign.best)}`, 176, C.yellow);
   if (s.tip) centreText(ctx, s.tip, 187, C.orange);
-  const next = s.last ? 'PRESS ENTER TO FINISH' : s.passed ? 'PRESS ENTER FOR THE NEXT LEVEL' : 'PRESS ENTER TO TRY AGAIN';
+  const next = touch ? `TAP ${menuLabels()[0]}` : s.last ? 'PRESS ENTER TO FINISH' : s.passed ? 'PRESS ENTER FOR THE NEXT LEVEL' : 'PRESS ENTER TO TRY AGAIN';
   if (Math.floor(performance.now() / 500) % 2) centreText(ctx, next, 198, C.green);
 }
 
@@ -2075,33 +2089,39 @@ function drawResults() {
   });
   centreText(ctx, r.rating, 132, r.emptied === r.total ? C.green : C.orange, 2);
   if (r.isBest) centreText(ctx, 'NEW BEST!', 152, C.yellow);
-  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, 'PRESS ENTER TO PLAY AGAIN', 168, C.green);
-  centreText(ctx, 'ESC TO CHANGE MAP', 179, C.grey);
+  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, touch ? 'TAP PLAY AGAIN' : 'PRESS ENTER TO PLAY AGAIN', 168, C.green);
+  if (!touch) centreText(ctx, 'ESC TO CHANGE MAP', 179, C.grey);
 }
 
 // ---------------------------------------------------------------- input
+// What Enter, Escape and N do, shared with the touch buttons.
+function proceed() {
+  if (G.paused) G.paused = false;
+  else if (G.mode === 'hire') hireChoose();
+  else if (G.mode === 'payslip') { if (G.slip.last) showCampaignTitle(); else openHire(); }
+  else if (G.mode === 'title' && onCampaign) openHire();
+  else if (G.mode === 'title' || G.mode === 'over') newGame();
+}
+function goBack() {
+  if (G.mode === 'hire' || G.mode === 'payslip') showCampaignTitle();
+  else if (G.mode === 'over') chooseMap(0);
+}
+function askReset() { resetCampaign(); showCampaignTitle(); }
+
 const DIGIT = /^(Digit|Numpad)([1-4])$/;
 addEventListener('keydown', e => {
+  if (touch && !touchFirst()) setTouch(false);        // a laptop with a touch screen, back on its keyboard
+  if (e.code === 'Enter') { if (!e.repeat) proceed(); return; }
+  if (e.code === 'Escape') { goBack(); return; }
   if (G.mode === 'hire') {
     const step = { ArrowUp: -1, ArrowDown: 1 }[e.code];
     if (step) { e.preventDefault(); hireMove(step); return; }
-    if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); if (!e.repeat) hireChoose(); return; }
-    if (e.code === 'Escape') { showCampaignTitle(); return; }
+    if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) hireChoose(); return; }
   }
-  if (G.mode === 'payslip') {
-    if (e.code === 'Enter' && !e.repeat) { if (G.slip.last) showCampaignTitle(); else openHire(); return; }
-    if (e.code === 'Escape') { showCampaignTitle(); return; }
-  }
-  if (e.code === 'KeyN' && !e.repeat && G.mode === 'title' && onCampaign) { resetCampaign(); showCampaignTitle(); return; }
+  if (e.code === 'KeyN' && !e.repeat && G.mode === 'title' && onCampaign) { askReset(); return; }
   if (e.code === 'Space') { e.preventDefault(); keys.space = true; return; }
   const m = DIGIT.exec(e.code);
   if (m) { e.preventDefault(); if (!e.repeat) dispatch(Number(m[2]) - 1); return; }
-  if (e.code === 'Enter' && (G.mode === 'title' || G.mode === 'over')) {
-    if (e.repeat) return;
-    if (G.mode === 'title' && onCampaign) openHire(); else newGame();
-    return;
-  }
-  if (e.code === 'Escape' && G.mode === 'over') { chooseMap(0); return; }
   if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && G.mode === 'title') {
     e.preventDefault();
     if (!e.repeat) toggleRecycling();
@@ -2128,9 +2148,147 @@ canvas.addEventListener('pointerdown', e => {
 });
 addEventListener('blur', () => { keys.space = false; });
 
+// ---------------------------------------------------------------- touch controls
+// Two columns of buttons either side of the map: crew under the left thumb, stop and the
+// indicators under the right. In menus the right-hand column holds the menu's buttons instead.
+// They are only shown on a touch screen; index.html has their styles.
+let touch = false;
+const touchFirst = () => matchMedia('(pointer: coarse)').matches;
+const pads = {};
+let stopFingers = new Set();       // the fingers on STOP
+let padMode = '', padSince = 0;    // which buttons are showing, and since when
+
+// The menu's buttons: go on, go back or change something. '' hides one.
+function menuLabels() {
+  if (G.paused) return ['CARRY ON', ''];
+  switch (G.mode) {
+    case 'title': return ['START', !onCampaign ? (freeRecycling ? 'BIN DAY' : 'RECYCLING DAY')
+      : campaign.level > 0 || campaign.savings > 0 ? (confirmReset ? 'REALLY?' : 'NEW CAMPAIGN') : ''];
+    case 'hire': return ['START', 'BACK'];
+    case 'payslip': return [G.slip.last ? 'FINISH' : G.slip.passed ? 'NEXT LEVEL' : 'TRY AGAIN', 'TITLE'];
+    case 'over': return ['PLAY AGAIN', 'CHANGE MAP'];
+  }
+  return ['', ''];
+}
+const padKey = () => G.mode + G.paused;
+function menuPress(n) {
+  // Someone tapping away as a level ends shouldn't skip the pay slip.
+  if (padKey() !== padMode || performance.now() - padSince < 600) return;
+  if (n) { if (G.mode === 'title') { if (onCampaign) askReset(); else toggleRecycling(); } else goBack(); return; }
+  if (G.mode === 'hire') G.hire.row = HIRE_ROWS.length - 1;
+  proceed();
+}
+
+function buildPads() {
+  const make = (parent, tag, cls, html = '') => {
+    const el = document.createElement(tag);
+    el.className = cls;
+    el.innerHTML = html;
+    if (tag === 'button') { el.type = 'button'; el.tabIndex = -1; }
+    parent.append(el);
+    return el;
+  };
+  // in play, buttons act as soon as they are touched
+  const onDown = (el, act) => el.addEventListener('pointerdown', e => { e.preventDefault(); act(e); if (touch) syncPads(); });
+  // Menu buttons act on release, so sliding off one cancels it.
+  const onTap = (el, act) => el.addEventListener('click', () => { el.blur(); act(); if (touch) syncPads(); });
+
+  const left = pads.left = document.createElement('div'), right = pads.right = document.createElement('div');
+  left.className = 'pad pad-left'; right.className = 'pad pad-right';
+  left.hidden = right.hidden = true;
+  canvas.before(left);
+  canvas.after(right);
+  pads.crew = CREW_COLOURS.map((colour, id) => {
+    const el = make(left, 'button', 'crew', `<b>${id + 1}</b><span></span><i></i>`);
+    el.style.setProperty('--crew', colour);
+    if (id === 2) el.style.color = '#3b3000';
+    onDown(el, () => dispatch(id));
+    return el;
+  });
+  pads.mute = make(right, 'button', 'small');
+  onTap(pads.mute, () => { muted = !muted; });
+  const row = pads.arrows = make(right, 'div', 'arrows');
+  pads.arrow = ['left', 'right'].map(side => {
+    const el = make(row, 'button', 'arrow', side === 'left' ? '&#9664;' : '&#9654;');
+    el.setAttribute('aria-label', side);
+    onDown(el, () => { if (G.mode === 'title') chooseTitle(side === 'left' ? -1 : 1); else indicate(side); });
+    return el;
+  });
+  pads.stop = make(right, 'button', 'stop', 'STOP');
+  onDown(pads.stop, e => { if (!G.paused) { stopFingers.add(e.pointerId); keys.space = true; } });
+  pads.menu = [1, 0].map(n => { const el = make(right, 'button', n ? 'menu' : 'menu go'); onTap(el, () => menuPress(n)); return el; }).reverse();
+  pads.turn = make(document.body, 'div', 'turn', 'Turn the tablet sideways to play');
+  pads.turn.hidden = true;
+  for (const el of [left, right, canvas]) el.addEventListener('contextmenu', e => { if (touch) e.preventDefault(); });
+}
+
+// The lorry drives off when the last finger leaves STOP, wherever that finger has slid to.
+function liftFinger(e) {
+  unlockSound();
+  if (stopFingers.delete(e.pointerId) && !stopFingers.size) keys.space = false;
+}
+addEventListener('pointerup', liftFinger);
+addEventListener('pointercancel', liftFinger);
+addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && !touch) setTouch(true); }, true);
+
+function setTouch(on) {
+  touch = on;
+  stopFingers.clear();
+  keys.space = false;
+  if (!on) G.paused = false;           // there would be no button to carry on with
+  document.body.classList.toggle('touch', on);
+  pads.left.hidden = pads.right.hidden = pads.turn.hidden = !on;
+  if (!window.BINBOSS_TEST) fit();
+}
+
+// On a tablet the game waits if it is left, or held upright, part of the way through a round.
+function pauseGame() {
+  if (!touch || G.mode !== 'play') return;
+  G.paused = true;
+  stopFingers.clear();
+  keys.space = false;
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
+
+// Make the buttons match the game. Runs every frame, so only touches what has changed.
+function syncPads() {
+  const text = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const show = (el, on) => { if (el.hidden === on) el.hidden = !on; };
+  const play = G.mode === 'play' && !G.paused, L = G.lorry;
+  if (padKey() !== padMode) { padMode = padKey(); padSince = performance.now(); }
+  pads.crew.forEach((el, id) => {
+    const w = G.workers[id];
+    show(el, play && !!w);
+    if (!play || !w) return;
+    const [status] = statusOf(w);
+    text(el.children[1], w.name);
+    text(el.children[2], w.pause > 0 ? 'WAIT!' : status);
+    el.classList.toggle('out', w.state !== 'aboard');
+    el.classList.toggle('chase', status === 'CHASE!');
+  });
+  text(pads.mute, muted ? 'SOUND OFF' : 'SOUND ON');
+  show(pads.arrows, play || G.mode === 'title');
+  const ways = play && L.waiting ? waysOn(G.map, G.route.from, G.route.to) : {};
+  ['left', 'right'].forEach((side, i) => {
+    pads.arrow[i].classList.toggle('on', play && L.indicator === side && blinkOn());
+    pads.arrow[i].classList.toggle('open', !!ways[side]);
+  });
+  show(pads.stop, play);
+  pads.stop.classList.toggle('on', keys.space);
+  menuLabels().forEach((label, n) => { show(pads.menu[n], !!label); text(pads.menu[n], label); });
+}
+buildPads();
+
 // ---------------------------------------------------------------- scaling & loop
 function fit() {
-  let scale = Math.max(1, Math.min(innerWidth / (W + 8), (innerHeight - 60) / (H + 8)));
+  // Not innerWidth: mobile browsers zoom out to fit a wide page, and that then reports the wider size.
+  const { clientWidth: width, clientHeight: height } = document.documentElement;
+  const upright = touch && height > width;
+  if (upright) pauseGame();
+  // room for a column of touch buttons each side, or for the line of help underneath
+  const side = touch ? Math.min(150, Math.max(92, width * 0.115)) : 0;
+  let scale = Math.max(1, Math.min((width - 2 * side - 8) / W, (height - (touch ? 12 : 60)) / (H + 8)));
+  if (!touch) scale = Math.max(1, Math.min(scale, width / (W + 8)));
   if (skin.smooth) {
     // draw at the screen's own resolution so edges stay sharp
     const want = Math.min(8, Math.max(2, Math.ceil(scale * (window.devicePixelRatio || 1))));
@@ -2138,15 +2296,18 @@ function fit() {
   } else scale = Math.floor(scale);
   canvas.style.width = `${W * scale}px`;
   canvas.style.height = `${H * scale}px`;
+  const room = (width - W * scale - 8) / 2;
+  document.body.style.setProperty('--side', `${Math.max(side, Math.min(200, room))}px`);
 }
 
 showCampaignTitle();
+if (touchFirst()) setTouch(true);
 
 // Hooks for tests and for poking at the game from the console.
 window.BinBoss = {
   get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, todaysLevel, waysOn, nearestBin, settle, payTip, textWidth, playtestReport, minimumBins, hireCost, freshState,
   get campaign() { return campaign; }, set campaign(c) { campaign = c; }, set G(g) { G = g; },
-  showCampaignTitle, openHire, startLevel, chooseMap, indicate, newGame, update, dispatch, dockPoint, render,
+  showCampaignTitle, openHire, startLevel, chooseMap, indicate, newGame, update, dispatch, dockPoint, render, pads, setTouch, pauseGame, get touch() { return touch; },
   setSkin: name => setSkin(name === 'classic' ? classic : modern),
   consts: { MAX_BAGS, NEXT_HOUSE, LORRY_SPEED, WORKER_SPEED, EMPTY_TIME, STEP },
 };

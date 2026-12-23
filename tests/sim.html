@@ -455,6 +455,46 @@ try {
   snap('Results screen');
   press('Escape');
   ok(B.G.mode === 'title' && B.G.map === m0, 'escape on the results screen goes back to the title');
+
+  // ---- touch controls
+  {
+    const P = B.pads, touchOn = (el, type, id = 1) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: id, pointerType: 'touch' }));
+    const now = performance.now.bind(performance); let ahead = 0; performance.now = () => now() + ahead;
+    const tap = el => { B.render(); ahead += 1000; el.click(); B.render(); };
+    B.setTouch(false); B.keys.space = false; B.chooseMap(2 - B.MAPS.indexOf(B.G.map));
+    ok(P.left.hidden && P.right.hidden, 'no touch buttons with a keyboard');
+    touchOn(document.getElementById('game'), 'pointerdown'); touchOn(document.getElementById('game'), 'pointerup');
+    ok(B.touch && !P.right.hidden, 'the first touch brings the buttons up');
+    snap('Title screen, touch');
+    touchOn(P.arrow[1], 'pointerdown'); ok(B.G.map === B.MAPS[3], 'arrow button changes the map'); touchOn(P.arrow[0], 'pointerdown');
+    tap(P.menu[1]); ok(B.G.recycling, 'button chooses recycling day'); tap(P.menu[1]); ok(!B.G.recycling, 'and bin day again');
+    tap(P.menu[0]); G = B.G;
+    ok(G.mode === 'play' && !P.stop.hidden && P.menu[0].hidden && P.crew.every(c => !c.hidden), 'start button starts; the play buttons appear');
+    run(4); touchOn(P.crew[0], 'pointerdown', 2); ok(G.workers[0].state === 'aboard' && G.msg.endsWith('HOLD STOP'), 'crew stay on board while the lorry moves');
+    snap('Told to hold stop');
+    touchOn(P.stop, 'pointerdown', 1); step(); ok(G.lorry.stopped, 'holding STOP stops the lorry');
+    touchOn(P.crew[0], 'pointerdown', 2); touchOn(P.crew[1], 'pointerdown', 3); touchOn(P.crew[0], 'pointerup', 2); step();
+    ok(G.workers[0].state !== 'aboard' && G.workers[1].state !== 'aboard' && G.lorry.stopped, 'other fingers send crew, and lifting them does not start the lorry');
+    touchOn(P.stop, 'pointerdown', 4); touchOn(document.body, 'pointerup', 1); step(); ok(G.lorry.stopped, 'still stopped while a second finger is on STOP');
+    B.render(); ok(P.crew[0].children[2].textContent === 'FETCH' && P.crew[0].classList.contains('out'), 'crew buttons show what they are doing');
+    touchOn(document.body, 'pointercancel', 4); step(); ok(!G.lorry.stopped, 'the lorry goes when the last finger lifts, even off the button');
+    touchOn(P.arrow[0], 'pointerdown', 5); ok(G.lorry.indicator === 'left', 'indicator button'); touchOn(P.arrow[0], 'pointerdown', 5); ok(!G.lorry.indicator, 'again to cancel');
+    touchOn(P.stop, 'pointerdown', 6); B.pauseGame(); const t = G.t; run(1); B.render();
+    ok(G.t === t && !B.keys.space && !B.dispatch(3) && P.stop.hidden && P.menu[0].textContent === 'CARRY ON', 'leaving the game pauses it');
+    snap('Paused, touch'); tap(P.menu[0]); run(1); ok(G.t > t, 'and carry on resumes it'); touchOn(document.body, 'pointerup', 6);
+    ok(runUntil(() => G.mode === 'over', 90), 'round finishes'); B.render(); P.menu[0].click();
+    ok(B.G === G, 'a tap left over from play does not skip the results'); snap('Results, touch');
+    tap(P.menu[1]); ok(B.G.mode === 'title', 'change map goes back');
+    B.campaign = { level: 1, savings: 50, best: 0, recycling: false, team: { lorry: 0, crew: [1, 2] } }; B.showCampaignTitle();
+    tap(P.menu[1]); snap('New campaign, touch'); ok(B.campaign.level === 1 && P.menu[1].textContent === 'REALLY?', 'new campaign asks first');
+    B.showCampaignTitle(); tap(P.menu[0]); ok(B.G.mode === 'hire', 'hiring'); snap('Hiring, touch');
+    tap(P.menu[1]); ok(B.G.mode === 'title', 'back'); tap(P.menu[0]); tap(P.menu[0]); G = B.G;
+    ok(G.mode === 'play' && G.level && !P.crew[1].hidden && P.crew[2].hidden && P.crew[0].children[1].textContent === 'STEADY', 'one button for each worker hired, with their name');
+    runUntil(() => G.mode === 'payslip', 90); snap('Pay slip, touch'); ok(B.playtestReport(G.slip).controls === 'touch', 'play-test file says it was touch');
+    tap(P.menu[0]); ok(B.G.mode === 'hire', 'try again');
+    if (!matchMedia('(pointer: coarse)').matches) { press('ArrowDown'); ok(!B.touch && P.left.hidden, 'using the keyboard puts the buttons away'); }
+    performance.now = now;
+  }
 } catch (e) {
   out.push('FAIL exception: ' + e.stack);
 }
