@@ -27,6 +27,10 @@ binBoss is an HTML5 arcade game, originally retro 8-bit in style: the player man
   - Claude added the rule that the council only pays if three quarters of the bins are emptied (`PASS_SHARE`), because otherwise driving straight through made a profit. The user was told, but hasn't play-tested it.
   - The aim of the balance is that no one team is best on every level. After changing any stat, price, fee or shift, run the balance bot. The bot's times are stretched by `PACE`, a guess: replace it when there are real times from the user.
 - The user asked for a more detailed, less retro look with the original graphics kept as a **hidden option**. `G` switches between them. Don't mention the key on screen, in `index.html` or on the title screen.
+- **Later: touch controls for an Android tablet** (discussed December 2026, on hold until the user raises it). The goal is to put the game on a tablet. Today only the hire screen responds to taps.
+  - Needed: on-screen buttons for stop, each worker, indicators, menus and mute; touch wording for the prompts; an automatic pause when the app is left; sound unlocked by the first tap. The keyboard controls stay.
+  - Claude suggested, not yet agreed: stop on one side of the map and crew on the other, in landscape; then hosting it as an installable, offline web app, because opening copied files on Android is unreliable.
+  - Still to ask: which tablet, how big the buttons should be, and hold-to-stop or tap-to-stop.
 - The current numbers: lorry 24 px/s, crew 20 px/s, pick-up 0.35s, tipping 0.9s, put-down 0.35s.
 - A playable copy is a private Claude artifact (slug `7588bb6e-2434-4cfe-88ed-f2d0efcff200`), created from `index.html` and `game.js`. It doesn't update by itself: after changing the game, republish both files to that slug with `publish_files`, using `get_artifact` to get the current version. Keep the `claude:search` meta tag in `index.html` accurate when the game changes.
 
