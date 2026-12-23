@@ -42,7 +42,12 @@ binBoss is an HTML5 arcade game, originally retro 8-bit in style: the player man
 - **Touch controls** (December 2026) for an Android tablet. The keyboard controls stay.
   - The user chose: hold to stop; crew buttons on the left and stop and indicators on the right, in landscape; normal-sized buttons.
   - Claude's choices: the buttons appear on a touch-first device or at the first touch, and go away when a laptop's keyboard is used; several fingers can hold STOP; menu buttons ignore taps for 0.6 seconds after the screen changes, so tapping away at the end of a level doesn't skip the pay slip; the game pauses if the page is left or the tablet is held upright; play-test files record `controls`.
-  - **Still to do: getting it onto the tablet**, which the user put off. Claude suggested hosting it as an installable, offline web app, because opening copied files on Android is unreliable. Which tablet it is isn't known. Play-test files are only saved from `file:` pages, so a hosted copy won't make any.
+  - First tried on the real tablet on 23 December 2026, through the website: "looking pretty good".
+- **Website** (December 2026): the game is served by GitHub Pages at https://tquaife.github.io/binboss/ from `main` of the **public** repo `tquaife/binboss`. Every push to `main` updates it a minute or two later, and browsers may keep the old copy for about 10 minutes.
+  - Commit and push only when the user asks. Pushes use a deploy key for this repo alone, set in this clone's `core.sshCommand`; don't use the user's other SSH keys.
+  - Everything tracked here is public: keep personal details out of files, commit messages and play-test data.
+  - Play-test files are only saved from `file:` pages, so games on the website don't make any.
+  - **Offered, waiting for the user:** making it installable on the tablet (web app manifest, icon, service worker), for its own icon, full screen, landscape and offline play.
 - The current numbers: lorry 24 px/s, crew 20 px/s, pick-up 0.35s, tipping 0.9s, put-down 0.35s.
 - A playable copy is a private Claude artifact (slug `7588bb6e-2434-4cfe-88ed-f2d0efcff200`), created from `index.html` and `game.js`. It doesn't update by itself: after changing the game, republish both files to that slug with `publish_files`, using `get_artifact` to get the current version. Keep the `claude:search` meta tag in `index.html` accurate when the game changes.
 
