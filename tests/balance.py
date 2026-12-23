@@ -11,6 +11,7 @@ import concurrent.futures as cf, html, json, os, re, statistics, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 JOBS = max(1, min(8, (os.cpu_count() or 2) - 1))
 PARTS = 4
+LEVELS = 4
 
 def run(job):
     level, part = job
@@ -45,7 +46,7 @@ def report(n, data):
 def main():
     merged = {}
     with cf.ThreadPoolExecutor(JOBS) as pool:
-        for level, data in pool.map(run, [(l, p) for l in range(3) for p in range(PARTS)]):
+        for level, data in pool.map(run, [(l, p) for l in range(LEVELS) for p in range(PARTS)]):
             if level in merged: merged[level]['rows'] += data['rows']
             else: merged[level] = data
     for n in sorted(merged): report(n, merged[n])

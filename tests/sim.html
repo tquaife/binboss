@@ -97,7 +97,7 @@ try {
   ok(runUntil(() => G.mode === 'over', 60), 'lorry leaves once everyone is aboard');
 
   // ---- loops map
-  const start = () => { B.chooseMap(1 - B.MAPS.indexOf(B.G.map)); B.newGame(); G = B.G; B.keys.space = false; };
+  const start = () => { B.chooseMap(2 - B.MAPS.indexOf(B.G.map)); B.newGame(); G = B.G; B.keys.space = false; };
   const at = () => G.route.pointAt(G.lorry.s);
   const reach = (node, secs = 40) => runUntil(() => G.route.from === node, secs);
   start();
@@ -159,8 +159,53 @@ try {
   B.indicate('left');
   ok(runUntil(() => G.mode === 'over', 20), 'crossroads map: left turn leads to the exit');
 
+  // ---- cul-de-sacs map
+  B.chooseMap(1 - B.MAPS.indexOf(B.G.map)); B.newGame(); G = B.G;
+  ok(G.map.name === 'CUL-DE-SACS' && G.map.bulbs.length === 3, 'cul-de-sacs map, with three of them');
+  ok(runUntil(() => G.mode === 'over', 60) && G.route.segs.every(g => g.dx === 0), 'no indicator: straight up the main road to the exit');
+  // drive into each one, checking the lorry's path and that it stays on the tarmac
+  const onTarmac = (x, y) => G.map.bulbs.some(o => Math.hypot(x - o.x, y - o.y) <= o.road) ||
+    G.map.roadRects.some(r => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]);
+  for (const [at0, end, side, wayOut] of [['a', 'a2', 'left', 'left'], ['b', 'b2', 'right', 'right'], ['c', 'c2', 'left', 'left']]) {
+    B.newGame(); G = B.G;
+    runUntil(() => G.route.to === at0); B.indicate(side); reach(at0);
+    ok(G.route.to === end, `indicating ${side} turns into cul-de-sac ${end}`);
+    const inward = at().dx;
+    runUntil(() => at().dx === inward && G.lorry.s > G.route.total - 60);
+    let last = at(), jump = 0, off = 0, bend = 0, shot = end !== 'b2', far = 0;
+    const [ox, oy] = G.map.nodes[end];
+    const done = runUntil(() => {
+      const p = at(), turn = Math.acos(Math.min(1, p.dx * last.dx + p.dy * last.dy));
+      jump = Math.max(jump, dist(p, last)); bend = Math.max(bend, turn); last = p;
+      if ((p.x - ox) * inward > 0) far = Math.max(far, (p.x - ox) * inward);
+      for (const u of [-13, 13]) for (const v of [-7, 7]) if (!onTarmac(p.x + p.dx * u - p.dy * v, p.y + p.dy * u + p.dx * v)) off++;
+      if (!shot && far > 13) { shot = true; snap('Turning round in a cul-de-sac'); }
+      return G.route.from === end && p.dx === -inward && Math.abs(p.y - oy) < 0.001;
+    }, 20);
+    ok(done && far > 13 && !G.lorry.stopped, `${end}: goes round the circle and comes back out without being told`);
+    ok(jump < 0.41 && bend < 0.04 && !off, `${end}: smooth all the way round and on the tarmac (${jump.toFixed(2)}px, ${bend.toFixed(3)} rad, ${off} off)`);
+    ok(runUntil(() => G.lorry.waiting, 20) && G.route.to === at0, `${end}: waits to be told which way at the main road`);
+    B.indicate(wayOut); reach(at0);
+    ok(at().dy === -1, `${end}: indicating ${wayOut} heads for the exit`);
+  }
+  // stopping part of the way round
+  B.newGame(); G = B.G;
+  B.indicate('left'); reach('a'); reach('a2'); run(2);
+  B.keys.space = true; step();
+  const held = at(); run(2);
+  ok(G.lorry.stopped && dist(at(), held) === 0 && held.dy !== 0, 'space stops it part of the way round');
+  B.dispatch(0); B.dispatch(1); run(1); snap('Working in the turning circle');
+  B.setSkin('classic'); snap('Working in the turning circle, classic'); B.setSkin('modern');
+  ok(runUntil(() => G.workers.every(w => w.state === 'aboard'), 60) && G.emptied === 2, 'crew do the whole job from there');
+  B.keys.space = false; B.indicate('left'); reach('a2'); reach('a');
+  ok(G.route.to === 'b', 'an indicator set in the turning circle works at the main road');
+  // from one end of a cul-de-sac's pavement to the other, round the inside corner
+  const rim = { x: 56, y: 180 - 29 }, along = { x: 140, y: 165 }, walk = G.map.nav(rim, along);
+  ok(walk.pts.length === 2 && walk.dist < 100, 'crew cut the corner where the road meets the circle');
+
   // crew stay on the streets, whatever the lorry does
-  const onStreet = w => G.map.bandRects.some(r => w.x >= r[0] - 0.1 && w.x <= r[2] + 0.1 && w.y >= r[1] - 0.1 && w.y <= r[3] + 0.1);
+  const onStreet = w => G.map.bandRects.some(r => w.x >= r[0] - 0.1 && w.x <= r[2] + 0.1 && w.y >= r[1] - 0.1 && w.y <= r[3] + 0.1)
+    || G.map.bulbs.some(o => dist(w, o) <= o.band + 0.1);
   for (const which of B.MAPS.keys()) {
     B.chooseMap(which - B.MAPS.indexOf(B.G.map)); B.newGame(); G = B.G;
     let seed = 5, strayed = 0, jumped = 0, sent = 0, snapped = false;
@@ -241,13 +286,14 @@ try {
   snap('Pay slip');
   key('Enter');
   ok(B.G.mode === 'hire' && B.campaign.level === 1 && B.G.hire.team.crew.join() === '0,1', 'next level, with the last team suggested');
-  ok(B.settle(LEVELS[1], cheap, 33, 33, 130).overtime === 0 && B.settle(LEVELS[1], cheap, 33, 33, 131).overtime === 10
-     && B.settle(LEVELS[1], cheap, 33, 33, 141).overtime === 20, 'overtime is charged per 10 seconds started');
+  ok(B.settle(LEVELS[2], cheap, 33, 33, 130).overtime === 0 && B.settle(LEVELS[2], cheap, 33, 33, 131).overtime === 10
+     && B.settle(LEVELS[2], cheap, 33, 33, 141).overtime === 20, 'overtime is charged per 10 seconds started');
   ok(B.settle(LEVELS[0], cheap, 15, 20, 1).passed && !B.settle(LEVELS[0], cheap, 14, 20, 1).passed, 'three quarters of the bins is enough, fewer is not');
   finish(cheap, 0, 0);
-  ok(B.campaign.level === 2, 'on to level 3');
+  ok(B.campaign.level === 2 && G.map.name === 'CUL-DE-SACS', 'the cul-de-sacs are level 2; on to level 3');
+  finish(cheap, 0, 0);
   slip = finish(cheap, 0, 0);
-  ok(slip.last && slip.after === 36 + 90 + 140 && B.campaign.best === slip.after && B.campaign.level === 0 && B.campaign.savings === 0,
+  ok(slip.last && slip.after === 36 + LEVELS.slice(1).reduce((sum, l) => sum + l.fee - 60, 0) && B.campaign.best === slip.after && B.campaign.level === 0 && B.campaign.savings === 0,
      'last level ends the campaign and records the best');
   snap('Campaign done');
   key('Enter');

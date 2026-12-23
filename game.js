@@ -13,6 +13,10 @@ const PICKUP_TIME = 0.35, EMPTY_TIME = 0.9, PUTDOWN_TIME = 0.35;
 const READY_TIME = 1.5;
 const DOCK_BACK = 17;     // distance behind the lorry centre where crew get on/off
 const LORRY_NOSE = 13;    // distance from the lorry centre to its front bumper
+// The turning circle at the end of a cul-de-sac: its tarmac, the circle the lorry drives
+// round, and the bend that takes it from the middle of the road out on to that circle.
+const BULB_R = 26, TURN_R = 14, SWING_R = 16;
+const TURN_IN = Math.sqrt(TURN_R * TURN_R + 2 * TURN_R * SWING_R);   // the turn starts this far before the centre
 const STEP = 1 / 60;
 
 const C = {
@@ -40,6 +44,8 @@ function rng(seed) {
 // A map is a network of named nodes joined by straight, axis-aligned roads. The lorry
 // starts at node `in` and the round ends at node `out`. Nodes where two roads meet are
 // corners (followed automatically); three or more make a junction (steered by indicator).
+// A node with only one road, other than `in` and `out`, is the centre of a cul-de-sac's
+// turning circle: the lorry drives round it and comes back out.
 const MAPS = [
   buildMap({
     name: 'U-SHAPED STREET',
@@ -74,6 +80,45 @@ const MAPS = [
     ponds: [[144, 152, 32, 20]],
     trees: [[134, 124], [186, 122], [132, 196], [190, 202], [160, 224], [136, 226],
             [184, 228], [20, 52], [300, 58], [22, 70], [160, 126]],
+  }),
+  buildMap({
+    name: 'CUL-DE-SACS',
+    roadHalf: 12, bandHalf: 18,
+    holdBack: 40,
+    // straight up the screen, with two cul-de-sacs on the left and one on the right
+    nodes: {
+      in: [170, 256], a: [170, 180], b: [170, 120], c: [170, 60], out: [170, -24],
+      a2: [56, 180], b2: [264, 120], c2: [56, 60],
+    },
+    roads: ['in a', 'a b', 'b c', 'c out', 'a a2', 'b b2', 'c c2'],
+    seed: 5, binChance: 0.7,
+    garden: { left: 3, right: 3, up: 3, down: 3 },
+    addHouses(add) {
+      // round each turning circle: two at the end and two on either side
+      for (const [cx, cy, end] of [[56, 180, -1], [56, 60, -1], [264, 120, 1]]) {
+        for (const d of [-12, 12]) {
+          add(end < 0 ? cx - 54 : cx + 35, cy + d - 10, 19, 20, end < 0 ? 'right' : 'left', cx + end * 26.4, cy + d, 5.5);
+          add(cx + d - 11, cy - 52, 22, 17, 'down', cx + d, cy - 26.4, 5.5);
+          add(cx + d - 11, cy + 35, 22, 17, 'up', cx + d, cy + 26.4, 5.5);
+        }
+      }
+      // along the roads leading to them
+      for (const [x, y] of [[84, 180], [108, 180], [84, 60], [108, 60], [211, 120]]) {
+        add(x, y - 38, 22, 17, 'down', x + 11, y - 15);
+        add(x, y + 21, 22, 17, 'up', x + 11, y + 15);
+      }
+      // the main road
+      for (const y of [22, 101, 121, 201]) add(132, y, 17, 18, 'right', 155, y + 9);
+      for (const y of [22, 42, 62, 161, 181, 201]) add(191, y, 17, 18, 'left', 185, y + 9);
+    },
+    dashesDown: [[170, 78, 24], [170, 138, 24]],
+    dashesAcross: [[90, 180, 62], [90, 60, 62], [190, 120, 44]],
+    signs: [['IN', 167, 231], ['OUT', 165, 17]],
+    arrows: [[169, 218, 'up'], [169, 4, 'up']],
+    ponds: [[244, 20, 40, 24], [238, 198, 34, 22]],
+    trees: [[222, 14], [226, 44], [300, 14], [304, 46], [286, 56], [222, 62], [220, 184], [224, 212], [290, 190],
+            [304, 206], [286, 228], [220, 230], [312, 80], [310, 162], [10, 120], [34, 120], [60, 120], [86, 114],
+            [104, 124], [118, 108], [84, 128], [10, 16], [10, 226], [92, 12], [114, 10], [138, 10], [98, 230], [122, 228]],
   }),
   buildMap({
     name: 'LOOP THE LOOPS',
@@ -172,12 +217,17 @@ function buildMap(def) {
   }
   m.roadRects = m.roads.map(r => roadRect(m, r, m.roadHalf));
   m.bandRects = m.roads.map(r => roadRect(m, r, m.bandHalf));
-  m.nav = buildNav(m.bandRects);
+  // turning circles: centre, the direction the road runs in, and radii with and without pavement
+  m.bulbs = Object.keys(m.nodes).filter(n => isDeadEnd(m, n)).map(n => {
+    const [x, y] = m.nodes[n];
+    return { x, y, ...heading(m, m.links[n][0], n), road: BULB_R, band: BULB_R + m.bandHalf - m.roadHalf };
+  });
+  m.nav = buildNav(m);
 
   // Each house faces the road; its bin waits on the pavement in front of it.
   const r = rng(m.seed);
-  m.addHouses((x, y, w, h, face, bx, by) =>
-    m.houses.push({ x, y, w, h, face, garden: m.garden[face], roof: ROOFS[Math.floor(r() * ROOFS.length)],
+  m.addHouses((x, y, w, h, face, bx, by, garden = m.garden[face]) =>
+    m.houses.push({ x, y, w, h, face, garden, roof: ROOFS[Math.floor(r() * ROOFS.length)],
                     bin: r() < m.binChance ? { x: bx, y: by } : null }));
   return m;
 }
@@ -204,10 +254,12 @@ function heading(m, from, to) {
 }
 
 const isJunction = (m, node) => m.links[node].length > 2;
+function isDeadEnd(m, node) { return m.links[node].length === 1 && node !== 'in' && node !== 'out'; }
 
 // Ways out of `node` for a lorry arriving from `from`: { left, right, straight } (driver's
-// view). It never makes a U-turn and never leaves by the entrance.
+// view). It only turns back at the end of a cul-de-sac, and never leaves by the entrance.
 function waysOn(m, from, node) {
+  if (isDeadEnd(m, node)) return { straight: from };
   const h = heading(m, from, node), ways = {};
   for (const next of m.links[node]) {
     if (next === from || next === 'in') continue;
@@ -233,8 +285,12 @@ function insideCorners(rects) {
 
 // ---------------------------------------------------------------- walking routes
 // Crew can walk anywhere on the roads and pavements. The shortest walk is either a
-// straight line or bends only at the inside corners of the streets.
-function buildNav(rects) {
+// straight line or bends only at the inside corners of the streets, which include the two
+// where a road opens out into a turning circle.
+function buildNav(m) {
+  const rects = m.bandRects;
+  // small local copies: reading them through `m` in clear() is many times slower
+  const rounds = m.bulbs.map(o => ({ x: o.x, y: o.y, r: o.band }));
   // Is the straight line from a to b entirely on the streets?
   function clear(a, b) {
     const E = 0.01, spans = [];
@@ -247,6 +303,15 @@ function buildNav(rects) {
       }
       if (t0 <= t1) spans.push([t0, t1]);
     }
+    for (const o of rounds) {
+      const dx = b.x - a.x, dy = b.y - a.y, fx = a.x - o.x, fy = a.y - o.y;
+      const A = dx * dx + dy * dy, half = fx * dx + fy * dy, c = fx * fx + fy * fy - (o.r + E) ** 2;
+      if (A < 1e-9) { if (c <= 0) return true; continue; }
+      const disc = half * half - A * c;
+      if (disc < 0) continue;
+      const t0 = Math.max(0, (-half - Math.sqrt(disc)) / A), t1 = Math.min(1, (-half + Math.sqrt(disc)) / A);
+      if (t0 <= t1) spans.push([t0, t1]);
+    }
     spans.sort((p, q) => p[0] - q[0]);
     let reach = 0;
     for (const [t0, t1] of spans) { if (t0 > reach + 1e-9) break; reach = Math.max(reach, t1); }
@@ -255,6 +320,10 @@ function buildNav(rects) {
 
   // The turning points sit 2px out from the inside corners so crew don't brush the gardens.
   const corners = insideCorners(rects).map(c => ({ x: c.x - 2 * c.ox, y: c.y - 2 * c.oy }));
+  for (const o of m.bulbs) for (const side of [-1, 1]) {
+    const back = Math.sqrt(o.band ** 2 - m.bandHalf ** 2) - 2, out = side * (m.bandHalf - 2);
+    corners.push({ x: o.x - o.dx * back + o.dy * out, y: o.y - o.dy * back - o.dx * out });
+  }
 
   // All-pairs shortest walks between corners (Floyd-Warshall).
   const n = corners.length, D = [], via = [];
@@ -287,16 +356,44 @@ function buildNav(rects) {
 }
 
 // ---------------------------------------------------------------- the lorry's route
+// Once round a turning circle, clockwise as in Britain: bear left, circle to the right, then
+// bear left again to end where it started, facing back the way it came.
+function turnRound({ x, y, dx, dy }) {
+  const bend = Math.atan2(TURN_IN, SWING_R);
+  const arcs = [[SWING_R, -1, bend], [TURN_R, 1, Math.PI + 2 * bend], [SWING_R, -1, bend]];
+  return {
+    len: arcs.reduce((sum, [r, , angle]) => sum + r * angle, 0),
+    pointAt(t) {
+      let px = x - dx * TURN_IN, py = y - dy * TURN_IN, way = Math.atan2(dy, dx);
+      for (const [r, side, angle] of arcs) {
+        const a = Math.min(angle, t / r), to = way + side * a;
+        px += side * r * (Math.sin(to) - Math.sin(way));
+        py -= side * r * (Math.cos(to) - Math.cos(way));
+        way = to;
+        if ((t -= r * angle) <= 0) break;
+      }
+      return { x: px, y: py, dx: Math.cos(way), dy: Math.sin(way) };
+    },
+  };
+}
+
 // The roads driven so far plus the one the lorry is on. It grows at every node, so the
 // lorry's position is still a single distance `s`, and the crew's spot behind it follows
-// the way it really came.
+// the way it really came. There is one segment per road; leaving a cul-de-sac, the segment
+// starts with the turn (`turn`), and the straight part begins at (ax, ay) after it.
 function newRoute(m) {
   const route = {
     segs: [], total: 0, from: null, to: 'in',
     extend(next) {
-      const [ax, ay] = m.nodes[route.to], [bx, by] = m.nodes[next];
-      const len = Math.hypot(bx - ax, by - ay);
-      route.segs.push({ ax, ay, ...heading(m, route.to, next), len, start: route.total });
+      const h = heading(m, route.to, next);
+      let [ax, ay] = m.nodes[route.to], [bx, by] = m.nodes[next], turn = null;
+      if (isDeadEnd(m, route.to)) {
+        turn = turnRound({ x: ax, y: ay, dx: -h.dx, dy: -h.dy });
+        ax += h.dx * TURN_IN; ay += h.dy * TURN_IN;
+      }
+      if (isDeadEnd(m, next)) { bx -= h.dx * TURN_IN; by -= h.dy * TURN_IN; }
+      const len = Math.hypot(bx - ax, by - ay) + (turn ? turn.len : 0);
+      route.segs.push({ ax, ay, ...h, len, start: route.total, turn });
       route.total += len;
       route.from = route.to; route.to = next;
     },
@@ -305,7 +402,12 @@ function newRoute(m) {
       const segs = route.segs;
       let i = segs.length - 1;
       while (i > 0 && s < segs[i].start) i--;
-      const seg = segs[i], t = s - seg.start;
+      const seg = segs[i];
+      let t = s - seg.start;
+      if (seg.turn) {
+        if (t < seg.turn.len) return seg.turn.pointAt(t);
+        t -= seg.turn.len;
+      }
       return { x: seg.ax + seg.dx * t, y: seg.ay + seg.dy * t, dx: seg.dx, dy: seg.dy };
     },
   };
@@ -409,13 +511,29 @@ function renderBackground(m) {
   // pavements with a paving grid, then kerbs, then roads
   const fill = ([x0, y0, x1, y1], grow, colour) =>
     rect(g, x0 - grow, y0 - grow, x1 - x0 + 2 * grow, y1 - y0 + 2 * grow, colour);
+  const round = (o, radius, colour) => {        // a circle in whole pixels, row by row
+    for (let y = -radius; y < radius; y++) {
+      const half = Math.round(Math.sqrt(radius * radius - (y + 0.5) ** 2));
+      rect(g, o.x - half, o.y + y, 2 * half, 1, colour);
+    }
+  };
   for (const b of m.bandRects) fill(b, 0, C.pave);
+  for (const o of m.bulbs) {
+    round(o, o.band, C.pave);
+    for (let y = o.y - o.band; y < o.y + o.band; y++) {
+      const half = Math.round(Math.sqrt(o.band ** 2 - (y + 0.5 - o.y) ** 2));
+      if (y % 8 === 0) rect(g, o.x - half, y, 2 * half, 1, C.paveLine);
+      else for (let x = Math.ceil((o.x - half) / 8) * 8; x < o.x + half; x += 8) rect(g, x, y, 1, 1, C.paveLine);
+    }
+  }
   for (const [x0, y0, x1, y1] of m.bandRects) {
     for (let px = Math.ceil(x0 / 8) * 8; px < x1; px += 8) rect(g, px, y0, 1, y1 - y0, C.paveLine);
     for (let py = Math.ceil(y0 / 8) * 8; py < y1; py += 8) rect(g, x0, py, x1 - x0, 1, C.paveLine);
   }
   for (const b of m.roadRects) fill(b, 1, C.kerb);
+  for (const o of m.bulbs) round(o, o.road + 1, C.kerb);
   for (const b of m.roadRects) fill(b, 0, C.road);
+  for (const o of m.bulbs) round(o, o.road, C.road);
 
   for (const [x, y, len] of m.dashesDown) for (let i = 0; i < len; i += 8) rect(g, x - 1, y + i, 2, 4, C.dash);
   for (const [x, y, len] of m.dashesAcross) for (let i = 0; i < len; i += 8) rect(g, x + i, y - 1, 4, 2, C.dash);
@@ -629,11 +747,39 @@ const modern = (() => {
     }
   }
 
+  // Fill the turning circles, of radius `size(bulb)`, easing the road (`half` wide each side
+  // of its middle) into them with a curve of radius `inner`.
+  function fillBulbs(g, m, size, half, grow, inner, fill) {
+    g.fillStyle = fill;
+    for (const o of m.bulbs) {
+      const R = size(o), out = half + inner, back = Math.sqrt((R + inner) ** 2 - out * out), r = inner - grow;
+      disc(g, o.x, o.y, R + grow, fill);
+      g.save();
+      g.translate(o.x, o.y);
+      g.rotate(Math.atan2(o.dy, o.dx));                        // the road now comes in from the left
+      for (const side of [-1, 1]) {
+        g.save();
+        g.scale(1, side);
+        const end = Math.atan2(-out, back), low = half + grow - 2;
+        g.beginPath();
+        g.moveTo(-back, low);
+        g.arc(-back, out, r, -Math.PI / 2, end);
+        g.lineTo(-back + r * Math.cos(end), low);
+        g.closePath();
+        g.fill();
+        g.restore();
+      }
+      g.restore();
+    }
+  }
+
   function pavementLayer(m) {
     return layer(g => {
       const r = rng(5);
       fillStreets(g, m.bandRects, 0, 14, 5, '#a9a59d');
+      fillBulbs(g, m, o => o.band, m.bandHalf, 0, 6, '#a9a59d');
       fillStreets(g, m.bandRects, -0.5, 14, 5, '#cbc7be');
+      fillBulbs(g, m, o => o.band, m.bandHalf, -0.5, 6, '#cbc7be');
       g.globalCompositeOperation = 'source-atop';
       for (let y = 0; y < MAP_H; y += 4) for (let x = 0; x < W; x += 4) {
         const v = r();
@@ -650,10 +796,14 @@ const modern = (() => {
     return layer(g => {
       const r = rng(9);
       fillStreets(g, m.roadRects, 1, 8, 7, '#e4e1d9');         // kerb stones
+      fillBulbs(g, m, o => o.road, m.roadHalf, 1, 12, '#e4e1d9');
       fillStreets(g, m.roadRects, 0, 8, 7, '#34363c');         // gutter
+      fillBulbs(g, m, o => o.road, m.roadHalf, 0, 12, '#34363c');
       fillStreets(g, m.roadRects, -0.9, 8, 7, '#53565e');      // tarmac
+      fillBulbs(g, m, o => o.road, m.roadHalf, -0.9, 12, '#53565e');
       g.globalCompositeOperation = 'source-atop';
-      const inner = (x, y) => m.roadRects.some(b => x > b[0] + 2 && x < b[2] - 2 && y > b[1] + 2 && y < b[3] - 2);
+      const inner = (x, y) => m.roadRects.some(b => x > b[0] + 2 && x < b[2] - 2 && y > b[1] + 2 && y < b[3] - 2)
+        || m.bulbs.some(o => Math.hypot(x - o.x, y - o.y) < o.road - 2);
       for (let i = 0; i < 9000; i++) {
         const x = r() * W, y = r() * MAP_H, v = r();
         if (!inner(x, y)) continue;
@@ -1227,7 +1377,7 @@ function updateWorker(w, dt) {
 function nextNode() {
   const { map, route, lorry } = G;
   const ways = waysOn(map, route.from, route.to);
-  if (!isJunction(map, route.to)) return Object.values(ways)[0];   // a corner: just follow it
+  if (!isJunction(map, route.to)) return Object.values(ways)[0];   // a corner or cul-de-sac: just follow it
   return ways[lorry.indicator] || ways.straight || null;
 }
 
@@ -1308,8 +1458,9 @@ const CREW = [
 // shift: seconds before overtime starts. fine: per missed bin. overtime: per 10s started.
 const LEVELS = [
   { map: 0, fee: 100, shift: 150, fine: 2, overtime: 5 },
-  { map: 1, fee: 150, shift: 130, fine: 3, overtime: 10 },
-  { map: 2, fee: 200, shift: 120, fine: 4, overtime: 20 },
+  { map: 1, fee: 125, shift: 160, fine: 3, overtime: 5 },
+  { map: 2, fee: 150, shift: 130, fine: 3, overtime: 10 },
+  { map: 3, fee: 200, shift: 120, fine: 4, overtime: 20 },
 ];
 const MAX_CREW = 4;
 const PASS_SHARE = 0.75;   // share of bins that must be emptied for the council to pay
@@ -1344,6 +1495,8 @@ let confirmReset = false;
 function loadCampaign() {
   try {
     const c = window.BINBOSS_TEST ? null : JSON.parse(localStorage.getItem(SAVE_KEY));
+    // saves from before the cul-de-sacs level was added in second place
+    if (c && !c.levels && c.level === 2) c.level = 3;
     const whole = n => Number.isInteger(n) && n >= 0;
     if (c && whole(c.level) && c.level < LEVELS.length && whole(c.savings) && whole(c.best) &&
         LORRIES[c.team.lorry] && Array.isArray(c.team.crew) && c.team.crew.length <= MAX_CREW &&
@@ -1354,7 +1507,7 @@ function loadCampaign() {
 }
 function saveCampaign() {
   if (window.BINBOSS_TEST) return;
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(campaign)); } catch (e) { /* play on without saving */ }
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ ...campaign, levels: LEVELS.length })); } catch (e) { /* play on without saving */ }
 }
 
 // The council advances the fee, so a team can cost up to savings + fee.
