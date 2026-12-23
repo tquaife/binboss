@@ -393,7 +393,7 @@ function newRoute(m) {
       }
       if (isDeadEnd(m, next)) { bx -= h.dx * TURN_IN; by -= h.dy * TURN_IN; }
       const len = Math.hypot(bx - ax, by - ay) + (turn ? turn.len : 0);
-      route.segs.push({ ax, ay, ...h, len, start: route.total, turn });
+      route.segs.push({ ax, ay, ...h, len, start: route.total, turn, to: next });
       route.total += len;
       route.from = route.to; route.to = next;
     },
@@ -1228,11 +1228,13 @@ function freshState(mode, team = null) {
     workers: (team ? team.crew.map(i => CREW[i]) : Array(MAX_CREW).fill(FREE_WORKER)).map((c, id) => ({
       id, name: c.name, speed: c.speed, range: c.range, tip: c.tip, state: 'aboard', x: 0, y: 0, bin: null, timer: 0, progress: 0,
       atDock: false, moving: false, face: 1,
+      emptied: 0, timeOut: 0,      // for the play-test file
     })),
     bins: map.houses.filter(h => h.bin).map(h => ({
       x: h.bin.x, y: h.bin.y, full: true, claimedBy: null, carried: false,
     })),
     emptied: 0,
+    timeStopped: 0, timeWaiting: 0,      // lorry held by the player, and stuck at a junction or the exit
     msg: '', msgT: 0,
     result: null,
   };
@@ -1345,6 +1347,7 @@ function updateWorker(w, dt) {
       if (w.atDock && stopped && (w.progress += dt) >= w.tip) {
         w.bin.full = false;
         G.emptied++;
+        w.emptied++;
         w.state = 'returnBin';
         w.atDock = false;
         sfx('empty');
@@ -1418,9 +1421,14 @@ function update(dt) {
     L.stopped = true;
   } else {
     driveLorry(dt);
+    if (keys.space) G.timeStopped += dt;
+    else if (L.stopped) G.timeWaiting += dt;
   }
 
-  for (const w of G.workers) updateWorker(w, dt);
+  for (const w of G.workers) {
+    updateWorker(w, dt);
+    if (w.state !== 'aboard') w.timeOut += dt;
+  }
 
   if (G.route.to === 'out' && L.s >= G.route.total) endGame();
 }
@@ -1572,7 +1580,47 @@ function finishLevel() {
     campaign = newCampaign(Math.max(campaign.best, slip.after));
   } else if (slip.passed) campaign.level++;
   saveCampaign();
+  savePlaytest(playtestReport(slip));
   sfx('end');
+}
+
+// ---- play-test files
+// Everything worth knowing about a finished level, for tuning the campaign. The level, lorry
+// and crew numbers are copied in, so old files still make sense after those are changed.
+function playtestReport(slip) {
+  const secs = t => Math.round(t * 10) / 10;
+  const { passed, emptied, total, fee, lorry, crew, fines, overtime, profit, before, after } = slip;
+  return {
+    format: 1,
+    played: new Date().toISOString(),
+    level: slip.level + 1,
+    map: G.map.name,
+    settings: { ...G.level, passShare: PASS_SHARE },
+    lorry: LORRIES[G.team.lorry],
+    crew: G.team.crew.map((i, k) => ({
+      ...CREW[i], range: CREW[i].range === Infinity ? 'any' : CREW[i].range,
+      emptied: G.workers[k].emptied, secondsOut: secs(G.workers[k].timeOut),
+    })),
+    result: { passed, emptied, total, seconds: secs(slip.time),
+              secondsStopped: secs(G.timeStopped), secondsWaiting: secs(G.timeWaiting) },
+    money: { fee, lorry, crew, fines, overtime, profit, savingsBefore: before, savingsAfter: after },
+    route: ['in', ...G.route.segs.map(seg => seg.to)],
+  };
+}
+
+// Pages can't write to a folder, so the file goes to the browser's downloads. Only for a copy
+// opened straight from disk: anyone playing a hosted copy shouldn't be sent files.
+function savePlaytest(report) {
+  if (window.BINBOSS_TEST || location.protocol !== 'file:') return;
+  const now = new Date(), two = n => String(n).padStart(2, '0');
+  const stamp = [now.getFullYear(), two(now.getMonth() + 1), two(now.getDate())].join('-') + '-' +
+                [now.getHours(), now.getMinutes(), now.getSeconds()].map(two).join('');
+  const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2) + '\n'], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `binboss-${stamp}-level${report.level}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 function resetCampaign() {
@@ -1901,7 +1949,7 @@ showCampaignTitle();
 
 // Hooks for tests and for poking at the game from the console.
 window.BinBoss = {
-  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, waysOn, nearestBin, settle, minimumBins, hireCost, freshState,
+  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, waysOn, nearestBin, settle, playtestReport, minimumBins, hireCost, freshState,
   get campaign() { return campaign; }, set campaign(c) { campaign = c; }, set G(g) { G = g; },
   showCampaignTitle, openHire, startLevel, chooseMap, indicate, newGame, update, dispatch, dockPoint, render,
   setSkin: name => setSkin(name === 'classic' ? classic : modern),

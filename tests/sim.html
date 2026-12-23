@@ -264,6 +264,11 @@ try {
   ok(runUntil(() => { B.keys.space = G.lorry.s % 60 > 50 && G.workers.some(w => w.state !== 'aboard'); return G.workers.every(w => w.state === 'aboard'); }, 60),
      'crew come back however far the lorry has gone');
   B.keys.space = false; runUntil(() => G.mode !== 'play', 60);
+  {
+    const r = B.playtestReport(G.slip);
+    ok(r.crew.reduce((n, c) => n + c.emptied, 0) === G.emptied && r.crew.every(c => c.secondsOut > 0) && r.result.secondsStopped > 0
+       && r.result.secondsStopped + r.result.secondsWaiting < r.result.seconds, 'play-test report counts each worker\'s bins and time');
+  }
   ok(G.mode === 'payslip' && !G.slip.passed && G.slip.fee === 0 && B.campaign.level === 0 && B.campaign.savings === 0,
      'too few bins: no fee, same level again, savings never below zero');
   snap('Not paid');
@@ -284,6 +289,9 @@ try {
   let slip = finish(cheap, 2, 200);
   ok(slip.passed && slip.profit === 100 - 60 - 4 && slip.overtime === 0 && B.campaign.savings === 36, 'pay slip: fee less hire and missed bins, saved');
   snap('Pay slip');
+  const rep = JSON.parse(JSON.stringify(B.playtestReport(slip)));
+  ok(rep.level === 1 && rep.result.emptied === 18 && rep.result.seconds >= 0 && rep.money.profit === slip.profit
+     && rep.crew.map(c => c.name).join() === 'ROOKIE,STEADY' && rep.route.join(' ') === 'in a b out', 'play-test report matches the pay slip');
   key('Enter');
   ok(B.G.mode === 'hire' && B.campaign.level === 1 && B.G.hire.team.crew.join() === '0,1', 'next level, with the last team suggested');
   ok(B.settle(LEVELS[2], cheap, 33, 33, 130).overtime === 0 && B.settle(LEVELS[2], cheap, 33, 33, 131).overtime === 10
