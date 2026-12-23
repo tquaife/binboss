@@ -320,6 +320,16 @@ try {
   const rep = JSON.parse(JSON.stringify(B.playtestReport(slip)));
   ok(rep.level === 1 && rep.result.emptied === 18 && rep.result.seconds >= 0 && rep.money.profit === slip.profit
      && rep.crew.map(c => c.name).join() === 'ROOKIE,STEADY' && rep.route.join(' ') === 'in a b out', 'play-test report matches the pay slip');
+  {
+    const lvl = LEVELS[3], team = { lorry: 0, crew: [2, 3] }, there = ['in', 'a3', 'a2', 'b2', 'b3', 'a3'];
+    const tip = (emptied, time, route = there, t = team) => B.payTip(B.settle(lvl, t, emptied, 27, time), lvl, t, route);
+    const tips = [tip(18, 60), tip(20, 60), tip(27, 175), tip(25, 163, [...there, 'a2', 'b2', 'b3', 'c3']), tip(25, 121), tip(26, 80), tip(22, 100), tip(22, 119), tip(27, 118), tip(27, 60, there, { lorry: 0, crew: [2] })];
+    ok(tips.join('|') === ['3 MORE BINS WOULD HAVE EARNED £200', '1 MORE BIN WOULD HAVE EARNED £200', 'OVERTIME COST YOU £120', 'OVERTIME COST YOU £100. TRY A SHORTER ROUTE',
+      'OVERTIME COST YOU £20', 'YOU HAD 0:40 TO SPARE. A CHEAPER TEAM MIGHT DO', 'MISSING 5 BINS COST YOU £20, WITH 0:20 TO SPARE', 'MISSING 5 BINS COST YOU £20', '', ''].join('|'),
+      'pay slip tip names the biggest avoidable cost');
+    ok(tips.every(t => B.textWidth(t) <= 200), `the longest tip fits on the slip (${Math.max(...tips.map(t => B.textWidth(t)))} of 208)`);
+    ok(slip.tip.startsWith('MISSING 2 BINS COST YOU £4'), 'the slip carries its tip');
+  }
   key('Enter');
   ok(B.G.mode === 'hire' && B.campaign.level === 1 && B.G.hire.team.crew.join() === '0,1', 'next level, with the last team suggested');
   ok(B.settle(LEVELS[2], cheap, 33, 33, 130).overtime === 0 && B.settle(LEVELS[2], cheap, 33, 33, 131).overtime === 10

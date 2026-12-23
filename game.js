@@ -1530,6 +1530,25 @@ function settle(level, team, emptied, total, time) {
   return slip;
 }
 
+// One line for the pay slip on the biggest avoidable cost, or '' if there was none worth a
+// mention. `route` is the list of nodes the lorry passed.
+const SPARE_TIME = 15;     // seconds left over that suggest a cheaper team would have managed
+function payTip(slip, level, team, route) {
+  const missed = slip.total - slip.emptied, spare = level.shift - slip.time;
+  const bins = n => `${n} ${n === 1 ? 'BIN' : 'BINS'}`;
+  if (!slip.passed) return `${bins(minimumBins(slip.total) - slip.emptied).replace(' ', ' MORE ')} WOULD HAVE EARNED ${pounds(level.fee)}`;
+  if (slip.overtime > 0 && slip.overtime >= slip.fines) {
+    // The same road driven twice in the same direction; once can be the best way round.
+    const roads = route.slice(1).map((n, i) => route[i] + ' ' + n);
+    const again = roads.length - new Set(roads).size;
+    return `OVERTIME COST YOU ${pounds(slip.overtime)}` + (again > 1 ? '. TRY A SHORTER ROUTE' : '');
+  }
+  if (missed <= 1 && spare >= SPARE_TIME && (team.crew.length > 1 || team.lorry > 0))
+    return `YOU HAD ${clock(spare)} TO SPARE. A CHEAPER TEAM MIGHT DO`;
+  if (missed) return `MISSING ${bins(missed)} COST YOU ${pounds(slip.fines)}` + (spare >= SPARE_TIME ? `, WITH ${clock(spare)} TO SPARE` : '');
+  return '';
+}
+
 // Progress is kept in this browser. `team` is the last one hired.
 const SAVE_KEY = 'binboss-campaign';
 const newCampaign = best => ({ level: 0, savings: 0, best, team: { lorry: 0, crew: [] } });
@@ -1604,6 +1623,7 @@ function startLevel(team) {
 // Pay up at the end of a level. Debts are written off, so there is always a way on.
 function finishLevel() {
   const slip = settle(G.level, G.team, G.emptied, G.bins.length, G.t);
+  slip.tip = payTip(slip, G.level, G.team, routeNodes());
   slip.before = campaign.savings;
   slip.level = campaign.level;
   slip.after = Math.max(0, slip.before + slip.profit);
@@ -1619,6 +1639,9 @@ function finishLevel() {
   savePlaytest(playtestReport(slip));
   sfx('end');
 }
+
+// The nodes the lorry has passed, starting with `in`.
+const routeNodes = () => ['in', ...G.route.segs.map(seg => seg.to)];
 
 // ---- play-test files
 // Everything worth knowing about a finished level, for tuning the campaign. The level, lorry
@@ -1641,7 +1664,7 @@ function playtestReport(slip) {
     result: { passed, emptied, total, seconds: secs(slip.time),
               secondsStopped: secs(G.timeStopped), secondsWaiting: secs(G.timeWaiting) },
     money: { fee, lorry, crew, fines, overtime, profit, savingsBefore: before, savingsAfter: after },
-    route: ['in', ...G.route.segs.map(seg => seg.to)],
+    route: routeNodes(),
   };
 }
 
@@ -1903,6 +1926,7 @@ function drawPaySlip() {
   skin.plate(80, 134, 160, 1, C.grey);
   if (s.before + s.profit < 0) centreText(ctx, 'THE REST OF THE DEBT IS WRITTEN OFF', 162, C.grey);
   if (s.last) centreText(ctx, s.isBest ? 'YOUR BEST CAMPAIGN YET!' : `BEST CAMPAIGN ${pounds(campaign.best)}`, 176, C.yellow);
+  if (s.tip) centreText(ctx, s.tip, 187, C.orange);
   const next = s.last ? 'PRESS ENTER TO FINISH' : s.passed ? 'PRESS ENTER FOR THE NEXT LEVEL' : 'PRESS ENTER TO TRY AGAIN';
   if (Math.floor(performance.now() / 500) % 2) centreText(ctx, next, 198, C.green);
 }
@@ -1987,7 +2011,7 @@ showCampaignTitle();
 
 // Hooks for tests and for poking at the game from the console.
 window.BinBoss = {
-  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, waysOn, nearestBin, settle, playtestReport, minimumBins, hireCost, freshState,
+  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, waysOn, nearestBin, settle, payTip, textWidth, playtestReport, minimumBins, hireCost, freshState,
   get campaign() { return campaign; }, set campaign(c) { campaign = c; }, set G(g) { G = g; },
   showCampaignTitle, openHire, startLevel, chooseMap, indicate, newGame, update, dispatch, dockPoint, render,
   setSkin: name => setSkin(name === 'classic' ? classic : modern),
