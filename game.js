@@ -10,6 +10,8 @@ const W = 320, H = 256, HUD_H = 16, MAP_H = 240;
 const LORRY_SPEED = 24;   // px/s
 const WORKER_SPEED = 20;  // px/s, slightly slower than the lorry
 const PICKUP_TIME = 0.35, EMPTY_TIME = 0.9, PUTDOWN_TIME = 0.35;
+// Recycling day: bags one worker can carry, and the furthest they go from one house to the next for another.
+const MAX_BAGS = 2, NEXT_HOUSE = 60;
 const READY_TIME = 1.5;
 const PAUSE_TIME = 1;       // how long a worker stands still if called while already outside
 const DOCK_BACK = 17;     // distance behind the lorry centre where crew get on/off
@@ -484,6 +486,11 @@ const BIN_FULL = ['.wr.y.', 'KLLLLK', '.BBBB.', '.BhBB.', '.BhBB.', '.BBBB.', '.
 const BIN_EMPTY = ['......', 'KLLLLK', '.BBBB.', '.BhBB.', '.BhBB.', '.BBBB.', '.K..K.'];
 const BIN_PAL = { K: '#111', L: '#2b2f36', B: '#4b5563', h: '#6b7280', w: '#eee', r: '#c0392b', y: '#e0c040' };
 
+// a green recycling bag with black handles
+const BAG = ['K...K', '.K.K.', '.GGG.', 'GgGGG', 'GgGGD', '.GDD.'];
+const BAG_FLAT = ['K...K', '.KKK.', 'GgGGD'];         // empty, lying on the ground
+const BAG_PAL = { K: '#111', G: '#2fa84a', g: '#7ee08a', D: '#1c7a33' };
+
 const WORKER_A = ['.HHH.', '.SSS.', 'OOOOO', 'SYYYS', '.OOO.', '.D.D.', '.K.K.'];
 const WORKER_B = ['.HHH.', '.SSS.', 'OOOOO', 'SYYYS', '.OOO.', 'D...D', 'K...K'];
 
@@ -651,6 +658,7 @@ const classic = {
   background: renderBackground,
   lorry: drawClassicLorry,
   bin(x, y, full) { drawSprite(ctx, full ? BIN_FULL : BIN_EMPTY, Math.round(x) - 3, Math.round(y) - 4, BIN_PAL); },
+  bag(x, y, full) { drawSprite(ctx, full ? BAG : BAG_FLAT, Math.round(x) - 2, Math.round(y) - (full ? 3 : 0), BAG_PAL); },
   worker(w) {
     const frame = w.moving && Math.floor(G.t * 8) % 2 ? WORKER_B : WORKER_A;
     const pal = { H: CREW_COLOURS[w.id], S: '#f1c27d', O: '#ff8f00', Y: '#fff59d', D: '#263238', K: '#111' };
@@ -1126,6 +1134,32 @@ const modern = (() => {
     }
   }
 
+  function drawBag(x, y, full) {
+    if (!full) {                                               // empty: flat, with the handles flopped over
+      oval(ctx, x + 0.3, y + 2.5, 2.9, 0.7, 'rgba(20,20,25,0.3)');
+      ctx.strokeStyle = '#15171a'; ctx.lineWidth = 0.6;
+      for (const dx of [-1.1, 1.1]) { ctx.beginPath(); ctx.ellipse(x + dx, y + 0.9, 1, 0.8, 0, Math.PI, 0); ctx.stroke(); }
+      box(ctx, x - 2.8, y + 1, 5.6, 1.6, 0.7, lin(ctx, x - 2.8, 0, x + 2.8, 0, '#2fa84a', '#4cc767', '#1c7a33'));
+      box(ctx, x - 2.4, y + 0.8, 4.8, 0.5, 0.2, '#15171a');
+      box(ctx, x - 1.8, y + 1.8, 2.8, 0.3, 0.1, 'rgba(10,60,25,0.5)');      // a crease
+      return;
+    }
+    oval(ctx, x + 0.4, y + 2.6, 2.7, 0.9, 'rgba(20,20,25,0.35)');
+    ctx.strokeStyle = '#15171a'; ctx.lineWidth = 0.7; ctx.lineCap = 'round';
+    for (const dx of [-1, 1]) {                                // the two handles
+      ctx.beginPath(); ctx.ellipse(x + dx, y - 2, 0.9, 1.6, dx * 0.35, Math.PI * 0.9, Math.PI * 2.1); ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(x - 1.5, y - 2.1); ctx.lineTo(x + 1.5, y - 2.1);
+    ctx.bezierCurveTo(x + 2.6, y - 0.8, x + 2.9, y + 1.2, x + 2.1, y + 2.7);
+    ctx.lineTo(x - 2.1, y + 2.7);
+    ctx.bezierCurveTo(x - 2.9, y + 1.2, x - 2.6, y - 0.8, x - 1.5, y - 2.1);
+    ctx.closePath();
+    ctx.fillStyle = lin(ctx, x - 2.7, 0, x + 2.7, 0, '#3cba58', '#58d873', '#1f8a3b'); ctx.fill();
+    box(ctx, x - 1.6, y - 2.4, 3.2, 0.7, 0.3, '#15171a');      // the black hem they are sewn to
+    box(ctx, x - 1.5, y - 0.9, 0.5, 2.4, 0.2, 'rgba(255,255,255,0.45)');
+  }
+
   function drawWorker(w) {
     const { x, y } = w, crew = CREW_COLOURS[w.id];
     const swing = w.moving ? Math.sin(G.t * 13) * 1 : 0;
@@ -1159,6 +1193,7 @@ const modern = (() => {
     },
     lorry: drawLorry,
     bin: drawBin,
+    bag: drawBag,
     worker: drawWorker,
     badge(id, x, y, onHud) {
       const cx = x + 1.5, cy = y + (onHud ? 2.5 : 1.3), r = onHud ? 3.2 : 3, crew = CREW_COLOURS[id];
@@ -1238,9 +1273,22 @@ function binSpots(map, seed) {
 // A new layout every round, except in the tests, which need the same one each time.
 const newBinSeed = () => (window.BINBOSS_TEST ? null : Math.floor(Math.random() * 2 ** 32));
 
+// Recycling day: the same houses put out 1, 2 or 3 bags instead of a bin. Each bag is an item in
+// G.bins of its own. The piles are dealt out from 1, 2, 3, 1, 2, 3... so a map always has the
+// same number of bags. dx, dy: where the bag sits in its pile.
+const PILES = [[[0, 0]], [[-2.4, 0], [2.4, 0]], [[0, -3], [-2.6, 0.8], [2.6, 0.8]]];
+function bagSpots(spots, seed) {
+  const r = rng(((seed || 0) + 1) >>> 0), sizes = spots.map((_, i) => i % 3);
+  for (let i = sizes.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [sizes[i], sizes[j]] = [sizes[j], sizes[i]];
+  }
+  return spots.flatMap(({ x, y }, i) => PILES[sizes[i]].map(([dx, dy]) => ({ x, y, dx, dy })));
+}
+
 // `team` is a campaign team { lorry, crew } of indexes; without one it is free play.
-function freshState(mode, team = null, binSeed = newBinSeed()) {
-  const map = MAPS[mapIndex];
+function freshState(mode, team = null, binSeed = newBinSeed(), recycling = false) {
+  const map = MAPS[mapIndex], spots = binSpots(map, binSeed);
   return {
     map,
     route: newRoute(map),
@@ -1253,14 +1301,16 @@ function freshState(mode, team = null, binSeed = newBinSeed()) {
     lorry: { s: 0, stopped: true, indicator: null, waiting: false,
              speed: team ? LORRIES[team.lorry].speed : LORRY_SPEED },
     workers: (team ? team.crew.map(i => CREW[i]) : Array(MAX_CREW).fill(FREE_WORKER)).map((c, id) => ({
-      id, name: c.name, speed: c.speed, range: c.range, tip: c.tip, state: 'aboard', x: 0, y: 0, bin: null, timer: 0, progress: 0,
+      id, name: c.name, speed: c.speed, range: c.range, tip: c.tip, state: 'aboard', x: 0, y: 0, bin: null, bags: [], timer: 0, progress: 0,
       atDock: false, moving: false, face: 1,
       pause: 0,                    // seconds left standing still, see dispatch
       emptied: 0, timeOut: 0, timesPaused: 0,      // for the play-test file
     })),
     binSeed,
-    bins: binSpots(map, binSeed).map(({ x, y }) => ({
-      x, y, full: true, claimedBy: null, carried: false,
+    recycling,
+    // on recycling day, the bags
+    bins: (recycling ? bagSpots(spots, binSeed) : spots).map(({ x, y, dx = 0, dy = 0 }) => ({
+      x, y, dx, dy, full: true, claimedBy: null, carried: false,
     })),
     emptied: 0,
     timeStopped: 0, timeWaiting: 0,      // lorry held by the player, and stuck at a junction or the exit
@@ -1269,8 +1319,18 @@ function freshState(mode, team = null, binSeed = newBinSeed()) {
   };
 }
 
-// Free play on the chosen map.
-function newGame() { G = freshState('play'); }
+// What is being collected, for the text on screen.
+const items = n => (G.recycling ? 'BAG' : 'BIN') + (n === 1 ? '' : 'S');
+
+// Free play on the chosen map, on a bin day or a recycling day.
+let freeRecycling = false;
+function newGame() { G = freshState('play', null, undefined, freeRecycling); }
+const bestKey = () => (G.recycling ? 'bestRecycling' : 'best');      // on the map
+function toggleRecycling() {
+  if (onCampaign) return;
+  freeRecycling = !freeRecycling;
+  chooseMap(0);
+}
 
 // The title screen offers the campaign, then each map in free play.
 let onCampaign = true;
@@ -1283,14 +1343,14 @@ function chooseTitle(step) {
 function showCampaignTitle() {
   onCampaign = true;
   mapIndex = LEVELS[campaign.level].map;
-  G = freshState('title');
+  G = freshState('title', null, undefined, campaign.recycling);
 }
 
 // Change the free play map.
 function chooseMap(step) {
   onCampaign = false;
   mapIndex = (mapIndex + step + MAPS.length) % MAPS.length;
-  G = freshState('title');
+  G = freshState('title', null, undefined, freeRecycling);
 }
 
 // Arrow keys: switch an indicator on, or off again if it is already on.
@@ -1323,6 +1383,20 @@ function nearestBin(id) {
   return { bin, dist };
 }
 
+// The bags worker `w` sets out for, starting with `first`: then the nearest others to it that
+// are free, within their range of the lorry and not too far from the first house.
+function chooseBags(w, first) {
+  const d = dockPoint(w.id), bags = [first];
+  const near = G.bins.filter(b => b !== first && b.full && !b.claimedBy && Math.hypot(b.x - first.x, b.y - first.y) <= NEXT_HOUSE)
+    .map(b => ({ b, walk: b.x === first.x && b.y === first.y ? 0 : G.map.nav(first, b).dist }))
+    .filter(({ walk }) => walk <= NEXT_HOUSE).sort((p, q) => p.walk - q.walk);
+  for (const { b } of near) {
+    if (bags.length === MAX_BAGS) break;
+    if (G.map.nav(d, b).dist <= w.range) bags.push(b);
+  }
+  return bags;
+}
+
 // Send worker `id` for the nearest free bin, if it is within their range. Range only limits
 // how far they set out: they always come back, however far away the lorry has gone.
 function dispatch(id) {
@@ -1338,9 +1412,10 @@ function dispatch(id) {
   }
   if (!isStopped()) { flash('STOP THE LORRY FIRST! HOLD SPACE'); sfx('err'); return false; }
   const d = dockPoint(id), { bin: best, dist } = nearestBin(id);
-  if (!best) { flash('NO FULL BINS LEFT'); sfx('err'); return false; }
+  if (!best) { flash(G.recycling ? 'NO BAGS LEFT' : 'NO FULL BINS LEFT'); sfx('err'); return false; }
   if (dist > w.range) { flash(`TOO FAR FOR WORKER ${id + 1}, GET CLOSER`); sfx('err'); return false; }
-  best.claimedBy = w;
+  w.bags = G.recycling ? chooseBags(w, best) : [];
+  for (const b of [best, ...w.bags]) b.claimedBy = w;
   Object.assign(w, { bin: best, x: d.x, y: d.y, state: 'toBin', progress: 0, atDock: false, path: null });
   sfx('go');
   return true;
@@ -1365,6 +1440,11 @@ function moveTo(w, tx, ty, dt) {
   return true;
 }
 
+// Recycling: which of a worker's bags belong to the house they are at, and the bag whose house
+// is the shortest walk away, to take back first.
+const bagsHere = w => w.bags.filter(b => b.x === w.bin.x && b.y === w.bin.y);
+const nearestHome = w => w.bags.map(b => ({ b, d: G.map.nav(w, b).dist })).reduce((p, q) => (q.d < p.d ? q : p)).b;
+
 function updateWorker(w, dt) {
   const stopped = G.lorry.stopped;
   if (w.pause > 0) { w.pause -= dt; w.moving = false; return; }
@@ -1375,15 +1455,23 @@ function updateWorker(w, dt) {
       break;
     case 'pickup':                      // ...and pick it up
       w.moving = false;
-      if ((w.timer -= dt) <= 0) { w.bin.carried = true; w.state = 'toLorry'; w.progress = 0; }
+      if ((w.timer -= dt) <= 0) {
+        w.bin.carried = true;
+        // recycling: all this worker's bags at this house, then on to the next house if there is one
+        for (const b of bagsHere(w)) b.carried = true;
+        const next = w.bags.find(b => !b.carried);
+        if (next) { w.bin = next; w.state = 'toBin'; } else { w.state = 'toLorry'; w.progress = 0; }
+      }
       break;
     case 'toLorry': {                   // step 2: take it to the lorry and empty it (lorry must be stopped)
       const d = dockPoint(w.id);
       w.atDock = moveTo(w, d.x, d.y, dt);
       if (w.atDock && stopped && (w.progress += dt) >= w.tip) {
-        w.bin.full = false;
-        G.emptied++;
-        w.emptied++;
+        const load = w.bags.length ? w.bags : [w.bin];
+        for (const b of load) b.full = false;
+        G.emptied += load.length;
+        w.emptied += load.length;
+        if (w.bags.length) w.bin = nearestHome(w);
         w.state = 'returnBin';
         w.atDock = false;
         sfx('empty');
@@ -1396,10 +1484,11 @@ function updateWorker(w, dt) {
     case 'putdown':
       w.moving = false;
       if ((w.timer -= dt) <= 0) {
-        w.bin.carried = false;
-        w.bin.claimedBy = null;
-        w.bin = null;
-        w.state = 'toHome';
+        const here = w.bags.length ? bagsHere(w) : [w.bin];
+        for (const b of here) { b.carried = false; b.claimedBy = null; }
+        w.bags = w.bags.filter(b => !here.includes(b));
+        w.bin = w.bags.length ? nearestHome(w) : null;       // recycling: perhaps another house to visit
+        w.state = w.bin ? 'returnBin' : 'toHome';
       }
       break;
     case 'toHome': {                    // step 4: back on board (lorry must be stopped)
@@ -1474,8 +1563,8 @@ function endGame() {
   const total = G.bins.length;
   const pct = G.emptied / total;
   const rating = pct === 1 ? 'BIN BOSS!' : pct >= 0.75 ? 'TOP TIPPER' : pct >= 0.5 ? 'NOT RUBBISH' : 'WASTED';
-  const isBest = G.emptied > G.map.best;
-  G.map.best = Math.max(G.map.best, G.emptied);
+  const key = bestKey(), before = G.map[key] || 0, isBest = G.emptied > before;
+  G.map[key] = Math.max(before, G.emptied);
   G.result = { total, emptied: G.emptied, missed: total - G.emptied, time: G.t, rating, isBest };
   G.mode = 'over';
   sfx('end');
@@ -1499,13 +1588,19 @@ const CREW = [
   { name: 'RAMBLER', cost: 18, speed: 18, range: Infinity, tip: 0.9 },
   { name: 'VETERAN', cost: 28, speed: 23, range: 120, tip: 0.4 },
 ];
-// shift: seconds before overtime starts. fine: per missed bin. overtime: per 10s started.
+// shift: seconds before overtime starts. extra: added to the shift on a recycling day, when trips
+// are longer. fine: per missed bin or bag. overtime: per 10s started.
 const LEVELS = [
-  { map: 0, fee: 100, shift: 150, fine: 2, overtime: 5 },
-  { map: 1, fee: 140, shift: 160, fine: 3, overtime: 5 },
-  { map: 2, fee: 175, shift: 130, fine: 3, overtime: 10 },
-  { map: 3, fee: 200, shift: 120, fine: 4, overtime: 20 },
+  { map: 0, fee: 100, shift: 150, extra: 30, fine: 2, overtime: 5 },
+  { map: 1, fee: 140, shift: 160, extra: 30, fine: 3, overtime: 5 },
+  { map: 2, fee: 175, shift: 130, extra: 30, fine: 3, overtime: 10 },
+  { map: 3, fee: 200, shift: 120, extra: 20, fine: 4, overtime: 20 },
 ];
+// The level the campaign has reached, with the shift for the kind of day it is.
+function todaysLevel() {
+  const level = LEVELS[campaign.level];
+  return campaign.recycling ? { ...level, shift: level.shift + level.extra } : level;
+}
 const MAX_CREW = 4;
 const PASS_SHARE = 0.75;   // share of bins that must be emptied for the council to pay
 
@@ -1533,9 +1628,9 @@ function settle(level, team, emptied, total, time) {
 // One line for the pay slip on the biggest avoidable cost, or '' if there was none worth a
 // mention. `route` is the list of nodes the lorry passed.
 const SPARE_TIME = 15;     // seconds left over that suggest a cheaper team would have managed
-function payTip(slip, level, team, route) {
+function payTip(slip, level, team, route, item = 'BIN') {
   const missed = slip.total - slip.emptied, spare = level.shift - slip.time;
-  const bins = n => `${n} ${n === 1 ? 'BIN' : 'BINS'}`;
+  const bins = n => `${n} ${item}${n === 1 ? '' : 'S'}`;
   if (!slip.passed) return `${bins(minimumBins(slip.total) - slip.emptied).replace(' ', ' MORE ')} WOULD HAVE EARNED ${pounds(level.fee)}`;
   if (slip.overtime > 0 && slip.overtime >= slip.fines) {
     // The same road driven twice in the same direction; once can be the best way round.
@@ -1551,7 +1646,11 @@ function payTip(slip, level, team, route) {
 
 // Progress is kept in this browser. `team` is the last one hired.
 const SAVE_KEY = 'binboss-campaign';
-const newCampaign = best => ({ level: 0, savings: 0, best, team: { lorry: 0, crew: [] } });
+// Any level can fall on a recycling day. It is decided on reaching the level and saved, so going
+// back to the title or trying again doesn't change it.
+const RECYCLING_CHANCE = 1 / 3;
+const isRecyclingDay = () => !window.BINBOSS_TEST && Math.random() < RECYCLING_CHANCE;
+const newCampaign = best => ({ level: 0, savings: 0, best, recycling: isRecyclingDay(), team: { lorry: 0, crew: [] } });
 let campaign = loadCampaign();
 let confirmReset = false;
 
@@ -1564,7 +1663,8 @@ function loadCampaign() {
     if (c && whole(c.level) && c.level < LEVELS.length && whole(c.savings) && whole(c.best) &&
         LORRIES[c.team.lorry] && Array.isArray(c.team.crew) && c.team.crew.length <= MAX_CREW &&
         c.team.crew.every(i => CREW[i]))
-      return { level: c.level, savings: c.savings, best: c.best, team: { lorry: c.team.lorry, crew: c.team.crew } };
+      return { level: c.level, savings: c.savings, best: c.best,
+               recycling: typeof c.recycling === 'boolean' ? c.recycling : isRecyclingDay(), team: { lorry: c.team.lorry, crew: c.team.crew } };
   } catch (e) { /* nothing saved, or storage unavailable */ }
   return newCampaign(0);
 }
@@ -1578,7 +1678,8 @@ const budget = () => campaign.savings + LEVELS[campaign.level].fee;
 
 function openHire() {
   mapIndex = LEVELS[campaign.level].map;
-  G = freshState('hire');
+  G = freshState('hire', null, undefined, campaign.recycling);
+  saveCampaign();            // so that reloading the page doesn't change the kind of day
   const team = { lorry: campaign.team.lorry, crew: [...campaign.team.crew] };
   G.hire = { team: hireCost(team) <= budget() ? team : { lorry: 0, crew: [] }, row: 0, note: '' };
 }
@@ -1616,14 +1717,15 @@ function hireChoose() {
 function startLevel(team) {
   campaign.team = team;
   mapIndex = LEVELS[campaign.level].map;
-  G = freshState('play', team);
-  G.level = LEVELS[campaign.level];
+  G = freshState('play', team, undefined, campaign.recycling);
+  G.level = todaysLevel();
+  G.levelNo = campaign.level + 1;
 }
 
 // Pay up at the end of a level. Debts are written off, so there is always a way on.
 function finishLevel() {
   const slip = settle(G.level, G.team, G.emptied, G.bins.length, G.t);
-  slip.tip = payTip(slip, G.level, G.team, routeNodes());
+  slip.tip = payTip(slip, G.level, G.team, routeNodes(), items(1));
   slip.before = campaign.savings;
   slip.level = campaign.level;
   slip.after = Math.max(0, slip.before + slip.profit);
@@ -1634,7 +1736,10 @@ function finishLevel() {
     slip.last = true;
     slip.isBest = slip.after > campaign.best;
     campaign = newCampaign(Math.max(campaign.best, slip.after));
-  } else if (slip.passed) campaign.level++;
+  } else if (slip.passed) {
+    campaign.level++;
+    campaign.recycling = isRecyclingDay();
+  }
   saveCampaign();
   savePlaytest(playtestReport(slip));
   sfx('end');
@@ -1655,6 +1760,7 @@ function playtestReport(slip) {
     level: slip.level + 1,
     map: G.map.name,
     binSeed: G.binSeed,          // which houses had bins, see binSpots
+    recycling: G.recycling,      // if so, `emptied` and `total` count bags
     settings: { ...G.level, passShare: PASS_SHARE },
     lorry: LORRIES[G.team.lorry],
     crew: G.team.crew.map((i, k) => ({
@@ -1732,6 +1838,7 @@ function render() {
   }
   ctx.drawImage(cache[key], 0, 0, W, MAP_H);
   drawBins();
+  if (G.recycling) drawBagMarkers();
   skin.lorry();
   drawWorkers();
   ctx.restore();
@@ -1741,13 +1848,14 @@ function render() {
   if (G.mode === 'hire') drawHire();
   if (G.mode === 'over') drawResults();
   if (G.mode === 'payslip') drawPaySlip();
-  if (G.mode === 'play' && G.ready > 0) drawBanner('READY!', C.yellow);
+  if (G.mode === 'play' && G.ready > 0) drawBanner(G.recycling ? 'RECYCLING DAY!' : 'READY!', G.recycling ? C.green : C.yellow);
   if (G.mode === 'play' && G.msgT > 0) drawMessage(G.msg);
 }
 
 function drawBins() {
   for (const b of G.bins) {
     if (b.carried) continue;
+    if (G.recycling) { drawBag(b); continue; }
     skin.bin(b.x, b.y, b.full);
     // marker showing which worker is heading for this bin
     if (b.claimedBy && b.claimedBy.state === 'toBin') {
@@ -1757,15 +1865,33 @@ function drawBins() {
   }
 }
 
+// Markers go on afterwards, so that no bag hides one.
+function drawBag(b) { skin.bag(b.x + b.dx, b.y + b.dy, b.full); }
+function drawBagMarkers() {
+  const bob = Math.floor(G.t * 4) % 2;
+  for (const w of G.workers) {
+    if (w.state !== 'toBin' && w.state !== 'pickup') continue;
+    const left = w.bags.filter(b => !b.carried);
+    left.forEach((b, i) => {             // one marker for each house, side by side if two workers share it
+      if (i && left[0].x === b.x && left[0].y === b.y) return;
+      const others = G.workers.filter(o => o.bags.some(c => !c.carried && c.x === b.x && c.y === b.y));
+      skin.badge(w.id, b.x - 1 + (others.indexOf(w) - (others.length - 1) / 2) * 7, b.y - 13 - bob, false);
+    });
+  }
+}
+
 function drawWorkers() {
   for (const w of G.workers) {
     if (w.state === 'aboard') continue;
     const { x, y } = w;
     const tipping = w.state === 'toLorry' && w.atDock && G.lorry.stopped;
-    if (w.bin && w.bin.carried && !tipping) skin.bin(x + (w.face > 0 ? -4 : 5), y - 3, w.bin.full);
+    const inHand = w.bags.filter(b => b.carried), held = inHand.length;       // recycling: one bag in each hand
+    if (w.bin && w.bin.carried && !held && !tipping) skin.bin(x + (w.face > 0 ? -4 : 5), y - 3, w.bin.full);
     skin.worker(w);
+    if (!tipping) for (let i = 0; i < held; i++) skin.bag(x + (i ? -4 : 4) * w.face, y - 0.5, inHand[i].full);
     if (tipping) {
-      skin.bin(x + Math.floor(G.t * 16) % 2, y - 10, true);
+      if (held) for (let i = 0; i < held; i++) skin.bag(x + (i - (held - 1) / 2) * 5 + Math.floor(G.t * 16) % 2, y - 10, true);
+      else skin.bin(x + Math.floor(G.t * 16) % 2, y - 10, true);
       skin.progress(x, y, Math.min(1, w.progress / w.tip));
     } else if (w.pause <= 0) {
       skin.badge(w.id, x - 1, y - 13, false);
@@ -1783,15 +1909,15 @@ const STATUS = {
 function drawHud() {
   skin.hudBar();
   const total = G.bins.length;
-  drawText(ctx, `BINS ${String(G.emptied).padStart(2, '0')}/${total}`, 4, 2, C.white);
+  drawText(ctx, `${items()} ${String(G.emptied).padStart(2, '0')}/${total}`, 4, 2, C.white);
   if (G.level) {
     const left = G.level.shift - G.t;
     if (left > 0) drawText(ctx, `SHIFT ${clock(Math.ceil(left))}`, 64, 2, left < 20 ? C.orange : C.white);
     else drawText(ctx, `OVERTIME ${pounds(overtimeCost(G.level, G.t))}`, 64, 2, C.red);
-    drawText(ctx, `LEVEL ${LEVELS.indexOf(G.level) + 1}   SAVINGS ${pounds(G.slip ? G.slip.after : campaign.savings)}`, 134, 2, C.grey);
+    drawText(ctx, `LEVEL ${G.levelNo}   SAVINGS ${pounds(G.slip ? G.slip.after : campaign.savings)}`, 134, 2, C.grey);
   } else {
     drawText(ctx, `TIME ${clock(G.t)}`, 64, 2, C.white);
-    drawText(ctx, `BEST ${String(G.map.best).padStart(2, '0')}`, 124, 2, C.grey);
+    drawText(ctx, `BEST ${String(G.map[bestKey()] || 0).padStart(2, '0')}`, 124, 2, C.grey);
   }
   if (G.mode === 'play') {
     // status between two indicator arrows; when waiting, the arrows show the possible turns
@@ -1846,8 +1972,9 @@ function drawTitle() {
   });
   centreText(ctx, `< ${onCampaign ? 'CAMPAIGN' : G.map.name} >`, 165, C.yellow, 2);
   const started = campaign.level > 0 || campaign.savings > 0;
-  centreText(ctx, !onCampaign ? 'FREE PLAY'
+  centreText(ctx, !onCampaign ? `FREE PLAY: ${freeRecycling ? 'RECYCLING DAY' : 'BIN DAY'}`
     : `LEVEL ${campaign.level + 1} OF ${LEVELS.length}   SAVINGS ${pounds(campaign.savings)}   BEST ${pounds(campaign.best)}`, 180, C.white);
+  if (!onCampaign) centreText(ctx, `UP OR DOWN: CHANGE TO ${freeRecycling ? 'BIN' : 'RECYCLING'} DAY`, 190, C.grey);
   if (onCampaign && started)
     centreText(ctx, confirmReset ? 'PRESS N AGAIN TO LOSE THIS CAMPAIGN' : 'N: START A NEW CAMPAIGN', 190, confirmReset ? C.red : C.grey);
   if (Math.floor(performance.now() / 500) % 2) centreText(ctx, 'PRESS ENTER TO START', 203, C.green);
@@ -1862,16 +1989,17 @@ function rate(value, all) {
 }
 
 function drawHire() {
-  const { team, row, note } = G.hire, level = LEVELS[campaign.level], total = G.bins.length;
+  const { team, row, note } = G.hire, level = todaysLevel(), total = G.bins.length;
   const bar = (x, y, f) => {
     skin.plate(x, y + 1, 44, 3, '#3a4650');
     skin.plate(x, y + 1, 44 * f, 3, C.green);
   };
   skin.panel(12, 20, 296, 230);
   centreText(ctx, `LEVEL ${campaign.level + 1}: ${G.map.name}`, 27, C.yellow, 2);
-  centreText(ctx, `FEE ${pounds(level.fee)}   BINS ${total}   SHIFT ${clock(level.shift)}`, 43, C.white);
-  centreText(ctx, `EMPTY AT LEAST ${minimumBins(total)} BINS OR THE COUNCIL WONT PAY`, 51, C.white);
-  centreText(ctx, `MISSED BINS ${pounds(level.fine)} EACH   OVERTIME ${pounds(level.overtime)} PER 10 SECONDS`, 59, C.white);
+  centreText(ctx, `${G.recycling ? 'RECYCLING DAY!   ' : ''}FEE ${pounds(level.fee)}   ${items()} ${total}   SHIFT ${clock(level.shift)}`, 43,
+             G.recycling ? C.green : C.white);
+  centreText(ctx, `${G.recycling ? 'COLLECT' : 'EMPTY'} AT LEAST ${minimumBins(total)} ${items()} OR THE COUNCIL WONT PAY`, 51, C.white);
+  centreText(ctx, `MISSED ${items()} ${pounds(level.fine)} EACH   OVERTIME ${pounds(level.overtime)} PER 10 SECONDS`, 59, C.white);
 
   const COLS = [40, 104, 140, 196, 252];
   const heads = (y, names) => names.forEach((n, i) => drawText(ctx, n, COLS[i], y, C.grey));
@@ -1909,11 +2037,11 @@ function drawPaySlip() {
   const s = G.slip;
   skin.panel(56, 44, 208, 172);
   centreText(ctx, s.last ? 'CAMPAIGN DONE!' : s.passed ? 'PAY SLIP' : 'NOT PAID!', 53, s.passed ? C.yellow : C.red, 2);
-  centreText(ctx, s.passed ? `LEVEL ${s.level + 1}: ${s.emptied} OF ${s.total} BINS IN ${clock(s.time)}`
-                           : `ONLY ${s.emptied} OF ${s.total} BINS, NEEDED ${minimumBins(s.total)}`, 70, C.white);
+  centreText(ctx, s.passed ? `LEVEL ${s.level + 1}: ${s.emptied} OF ${s.total} ${items()} IN ${clock(s.time)}`
+                           : `ONLY ${s.emptied} OF ${s.total} ${items()}, NEEDED ${minimumBins(s.total)}`, 70, C.white);
   const rows = [
     ['COUNCIL FEE', s.fee], ['LORRY HIRE', -s.lorry], ['CREW HIRE', -s.crew],
-    [`MISSED BINS (${s.total - s.emptied})`, -s.fines], ['OVERTIME', -s.overtime],
+    [`MISSED ${items()} (${s.total - s.emptied})`, -s.fines], ['OVERTIME', -s.overtime],
     [s.profit < 0 ? 'LOSS' : 'PROFIT', s.profit], ['SAVINGS', s.after],
   ];
   rows.forEach(([name, n], i) => {
@@ -1937,8 +2065,8 @@ function drawResults() {
   centreText(ctx, 'ROUND OVER', 70, C.yellow, 2);
   const m = Math.floor(r.time / 60), s = String(Math.floor(r.time % 60)).padStart(2, '0');
   const rows = [
-    ['BINS EMPTIED', `${r.emptied}/${r.total}`],
-    ['BINS MISSED', String(r.missed)],
+    [G.recycling ? 'BAGS COLLECTED' : 'BINS EMPTIED', `${r.emptied}/${r.total}`],
+    [`${items()} MISSED`, String(r.missed)],
     ['TIME', `${m}:${s}`],
   ];
   rows.forEach(([k, v], i) => {
@@ -1974,6 +2102,11 @@ addEventListener('keydown', e => {
     return;
   }
   if (e.code === 'Escape' && G.mode === 'over') { chooseMap(0); return; }
+  if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && G.mode === 'title') {
+    e.preventDefault();
+    if (!e.repeat) toggleRecycling();
+    return;
+  }
   if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
     e.preventDefault();
     if (e.repeat) return;
@@ -2011,11 +2144,11 @@ showCampaignTitle();
 
 // Hooks for tests and for poking at the game from the console.
 window.BinBoss = {
-  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, waysOn, nearestBin, settle, payTip, textWidth, playtestReport, minimumBins, hireCost, freshState,
+  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, todaysLevel, waysOn, nearestBin, settle, payTip, textWidth, playtestReport, minimumBins, hireCost, freshState,
   get campaign() { return campaign; }, set campaign(c) { campaign = c; }, set G(g) { G = g; },
   showCampaignTitle, openHire, startLevel, chooseMap, indicate, newGame, update, dispatch, dockPoint, render,
   setSkin: name => setSkin(name === 'classic' ? classic : modern),
-  consts: { LORRY_SPEED, WORKER_SPEED, EMPTY_TIME, STEP },
+  consts: { MAX_BAGS, NEXT_HOUSE, LORRY_SPEED, WORKER_SPEED, EMPTY_TIME, STEP },
 };
 
 if (!window.BINBOSS_TEST) {

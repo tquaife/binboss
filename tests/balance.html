@@ -5,7 +5,7 @@
 <script src="../game.js"></script>
 <script>
 // Plays one campaign level with every possible team and prints the results as JSON.
-// Run through tests/balance.py. ?level=0&part=0&parts=4 plays a share of the teams.
+// Run through tests/balance.py. ?level=0&part=0&parts=4 plays a share of the teams; &recycling makes it a recycling day.
 const B = window.BinBoss, q = new URLSearchParams(location.search);
 const levelNo = +q.get('level'), part = +(q.get('part') || 0), parts = +(q.get('parts') || 1);
 const level = B.LEVELS[levelNo], DT = 1 / 10;
@@ -27,7 +27,7 @@ const HABITS = [[45, 45, true], [70, 60, true], [110, 90, true], [160, 400, true
   .map(([gap, reach, rush]) => ({ gap, reach, rush }));
 
 function play(team, route, { gap, reach, rush }) {
-  const G = B.freshState('play', team);
+  const G = B.freshState('play', team, null, B.campaign.recycling);
   B.G = G;                       // G.level stays null, so the campaign itself isn't touched
   let nextStop = gap / 2, parked = false, seen = '', moreAt = '', more = false;
   const moreHere = () => {
@@ -71,8 +71,9 @@ function play(team, route, { gap, reach, rush }) {
   return { emptied: G.emptied, time: G.t };
 }
 
-B.campaign = { ...B.campaign, level: levelNo };
+B.campaign = { ...B.campaign, level: levelNo, recycling: q.has('recycling') };
 B.openHire();
+const today = B.todaysLevel();       // a longer shift on recycling days
 const total = B.G.bins.length, rows = [];
 let n = 0;
 for (let mask = 1; mask < 1 << B.CREW.length; mask++) {
@@ -84,7 +85,7 @@ for (let mask = 1; mask < 1 << B.CREW.length; mask++) {
     const team = { lorry, crew }, runs = [];
     for (const [r, route] of ROUTES.entries()) for (const h of HABITS) {
       const run = play(team, route, h), { emptied } = run, time = run.time * PACE;
-      const slip = B.settle(level, team, emptied, total, time);
+      const slip = B.settle(today, team, emptied, total, time);
       runs.push({ profit: slip.profit, emptied, time: Math.round(time), route: r, ...h });
     }
     runs.sort((a, b) => b.profit - a.profit);
@@ -93,6 +94,6 @@ for (let mask = 1; mask < 1 << B.CREW.length; mask++) {
 }
 const pre = document.createElement('pre');
 pre.id = 'out';
-pre.textContent = JSON.stringify({ level, lorries: B.LORRIES, crew: B.CREW.map(c => ({ ...c, range: Math.min(c.range, 999) })), rows });
+pre.textContent = JSON.stringify({ level: today, lorries: B.LORRIES, crew: B.CREW.map(c => ({ ...c, range: Math.min(c.range, 999) })), rows });
 document.body.replaceChildren(pre);
 </script>

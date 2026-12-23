@@ -255,6 +255,93 @@ try {
          m.bandRects.some(q => p.x >= q[0] && p.x <= q[2] && p.y >= q[1] && p.y <= q[3]) || m.bulbs.some(o => dist(p, o) <= o.band)); }),
        `${m.name}: all ${m.houses.length} houses get a turn, and crew can reach every one`);
   }
+  // ---- recycling day
+  {
+    const R = (map, seed = null) => { B.chooseMap(map - B.MAPS.indexOf(B.G.map)); return B.freshState('play', null, seed, true); };
+    const pilesOf = g => { const m = new Map(); g.bins.forEach(b => { const k = b.x + ',' + b.y; m.set(k, (m.get(k) || 0) + 1); }); return m; };
+    for (const [i, m] of B.MAPS.entries()) {
+      const sets = [null, 1, 2, 3].map(s => R(i, s)), n = sets[0].bins.length;
+      const houses = s => new Set(B.freshState('play', null, s).bins.map(b => b.x + ',' + b.y));
+      ok(sets.every((g, k) => { const p = pilesOf(g), h = houses([null, 1, 2, 3][k]); return g.bins.length === n && p.size === h.size && [...p.keys()].every(q => h.has(q))
+           && new Set(p.values()).size === 3 && Math.max(...p.values()) === 3; }), `${m.name}: recycling puts 1, 2 or 3 bags at the houses that would have had bins, always ${n}`);
+    }
+    // stop in the street with chosen piles at the four nearest houses; the rest are cleared away
+    const setUp = (sizes, range = Infinity) => {
+      B.G = G = R(0); B.keys.space = false; run(5); B.keys.space = true; step();
+      const d = B.dockPoint(0), spots = [...new Map(G.map.houses.map(h => [h.spot, G.map.nav(d, h.spot).dist])).entries()].sort((a, b) => a[1] - b[1]);
+      G.bins = sizes.flatMap((n, i) => Array.from({ length: n }, (_, k) => ({ x: spots[i][0].x, y: spots[i][0].y, dx: k * 3 - 3, dy: 0, full: true, claimedBy: null, carried: false })));
+      G.workers.forEach(w => { w.range = range; });
+      return spots;
+    };
+    const spotsOf = w => new Set(w.bags.map(b => b.x + ',' + b.y)).size;
+    let spots = setUp([3, 1]);
+    const [w0, w1] = G.workers;
+    B.dispatch(0); B.dispatch(1);
+    ok(w0.bags.length === 2 && spotsOf(w0) === 1, 'two bags from the same house when it has them');
+    ok(w1.bags.length === 2 && spotsOf(w1) === 2 && !w1.bags.some(b => w0.bags.includes(b)), 'the next worker takes the last bag there and one from another house');
+    ok(!B.dispatch(2) && G.workers[2].state === 'aboard', 'no one goes for a bag that is spoken for');
+    run(0.3); snap('Recycling: two workers sent out');
+    const seen = []; let most = 0;
+    const done = runUntil(() => { for (const w of [w0, w1]) { most = Math.max(most, w.bags.filter(b => b.carried).length); if (seen.at(-1) !== w1.state) seen.push(w1.state); }
+      if (w1.state === 'toLorry' && !w1.snapped) { w1.snapped = true; snap('Recycling: carrying two bags'); B.setSkin('classic'); snap('Recycling, classic'); B.setSkin('modern'); }
+      if (w1.state === 'returnBin' && !w1.snapped2) { w1.snapped2 = true; run(0.7); snap('Recycling: carrying empty bags'); }
+      return w0.state === 'aboard' && w1.state === 'aboard'; }, 60);
+    ok(done && most === 2 && G.emptied === 4 && w0.emptied === 2 && w1.emptied === 2 && G.bins.every(b => !b.full && !b.claimedBy), 'every bag is loaded and counted, two at most in hand');
+    ok(seen.join() === 'toBin,pickup,toBin,pickup,toLorry,returnBin,putdown,returnBin,putdown,toHome,aboard' && G.bins.every(b => !b.carried),
+       'house, next house, lorry, then an empty bag back to each house, and on board');
+    snap('Recycling: empty bags back at the houses'); B.setSkin('classic'); snap('Recycling: empty bags, classic'); B.setSkin('modern');
+    spots = setUp([1, 1]);
+    G.workers[0].range = (spots[0][1] + spots[1][1]) / 2; B.dispatch(0);
+    ok(G.workers[0].bags.length === 1, 'a second house out of the worker\'s range is left alone');
+    setUp([1]); const far = G.map.houses.map(h => h.spot).find(p => G.map.nav(G.bins[0], p).dist > B.consts.NEXT_HOUSE);
+    G.bins.push({ ...G.bins[0], x: far.x, y: far.y }); B.dispatch(0);
+    ok(G.workers[0].bags.length === 1, 'even with no range limit, no trek to a distant house for the second bag');
+    // loading takes the same time as tipping a bin, with one bag or two, and only when stopped
+    const times = [1, 2].map(n => {
+      setUp([n]); const w = G.workers[0]; B.dispatch(0);
+      runUntil(() => w.state === 'toLorry'); B.keys.space = false; run(3);
+      const waited = w.state === 'toLorry' && G.emptied === 0;
+      B.keys.space = true; runUntil(() => w.atDock); if (n === 2) { run(0.3); snap('Recycling: loading'); }
+      const p = w.progress, t = G.t; runUntil(() => w.state === 'returnBin');
+      return waited && G.emptied === n ? G.t - t + p : NaN;
+    });
+    ok(times.every(t => Math.abs(t - B.consts.EMPTY_TIME) < 0.05), `loading time is unchanged for one bag or two (${times.map(t => t.toFixed(2)).join(', ')}s)`);
+    // random play on every map: nothing lost, nothing claimed twice, crew stay on the streets
+    for (const i of B.MAPS.keys()) {
+      B.G = G = R(i, 11 + i); B.keys.space = false;
+      let seed = 9, bad = 0; const rnd = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+      for (let k = 0; k < 60 * 400 && G.mode === 'play'; k++) {
+        if (k % 90 === 0) B.keys.space = rnd(100) < 85;
+        if (k % 45 === 0 && (G.lorry.stopped || B.keys.space)) { const j = rnd(4); if (G.workers[j].state === 'aboard') B.dispatch(j); }
+        if (k % 200 === 0 && G.lorry.indicator === null) B.indicate(rnd(2) ? 'left' : 'right');
+        step();
+        const claims = G.workers.flatMap(w => w.bags);
+        if (new Set(claims).size !== claims.length || G.workers.some(w => w.bags.length > 2 || (w.state !== 'aboard' && !onStreet(w)))) bad++;
+        if (G.bins.filter(b => !b.full).length !== G.emptied) bad++;
+      }
+      ok(!bad && G.emptied > 10, `${G.map.name}: recycling holds up in random play (${G.emptied}/${G.bins.length} bags)`);
+    }
+    B.keys.space = false;
+    // campaign: the kind of day is fixed for the level and shown before hiring
+    const team = { lorry: 0, crew: [1, 2] };
+    B.campaign = { level: 0, savings: 0, best: 0, recycling: true, team };
+    B.openHire(); ok(B.G.recycling, 'the hiring screen knows it is a recycling day');
+    snap('Hiring screen, recycling day'); B.setSkin('classic'); snap('Hiring, recycling, classic'); B.setSkin('modern');
+    B.startLevel(team); G = B.G; snap('Recycling day starts');
+    ok(G.level.shift === B.LEVELS[0].shift + 30 && G.levelNo === 1, 'a recycling day has a longer shift');
+    B.campaign.recycling = false; ok(B.todaysLevel().shift === B.LEVELS[0].shift, 'a bin day does not'); B.campaign.recycling = true;
+    ok(G.recycling && G.bins.length > 20, 'and the level is played with bags');
+    runUntil(() => G.mode === 'payslip', 60); snap('Recycling pay slip');
+    ok(!G.slip.passed && B.campaign.recycling && G.slip.tip.includes('BAGS') && B.playtestReport(G.slip).recycling === true, 'trying again keeps the recycling day; slip and play-test file say so');
+    // free play: up and down on the title screen, with a best score of its own
+    B.chooseMap(0); const press = code => dispatchEvent(new KeyboardEvent('keydown', { code, cancelable: true })), best = B.G.map.best;
+    press('ArrowDown'); ok(B.G.mode === 'title' && B.G.recycling, 'down on the title screen chooses recycling day'); snap('Title, recycling day');
+    press('Enter'); G = B.G; G.bins[0].full = false; G.emptied = 99;
+    for (let k = 0; k < 60 * 90 && G.mode === 'play'; k++) { const ways = B.waysOn(G.map, G.route.from, G.route.to); G.lorry.indicator = ways.straight ? null : ways.left ? 'left' : 'right'; step(); }
+    ok(G.mode === 'over' && G.map.bestRecycling === 99 && G.map.best === best, 'free play recycling keeps its own best score'); snap('Results, recycling');
+    press('Escape'); ok(B.G.recycling, 'it stays chosen after a round');
+    press('ArrowUp'); ok(!B.G.recycling, 'up changes it back to bin day');
+  }
   // ---- campaign
   const { LORRIES, CREW, LEVELS } = B, fresh = { level: 0, savings: 0, best: 0, team: { lorry: 0, crew: [] } };
   ok(Math.max(...CREW.map(c => c.speed)) < Math.min(...LORRIES.map(l => l.speed)), 'every lorry is faster than every worker');
