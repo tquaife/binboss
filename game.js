@@ -1885,10 +1885,10 @@ function drawWorkers() {
     if (w.state === 'aboard') continue;
     const { x, y } = w;
     const tipping = w.state === 'toLorry' && w.atDock && G.lorry.stopped;
-    const inHand = w.bags.filter(b => b.carried), held = inHand.length;       // recycling: one bag in each hand
+    const held = w.bags.filter(b => b.carried).length;       // recycling: one bag in each hand
     if (w.bin && w.bin.carried && !held && !tipping) skin.bin(x + (w.face > 0 ? -4 : 5), y - 3, w.bin.full);
     skin.worker(w);
-    if (!tipping) for (let i = 0; i < held; i++) skin.bag(x + (i ? -4 : 4) * w.face, y - 0.5, inHand[i].full);
+    if (!tipping) for (let i = 0; i < held; i++) skin.bag(x + (i ? -4 : 4) * w.face, y - 0.5, true);     // only flat once put down
     if (tipping) {
       if (held) for (let i = 0; i < held; i++) skin.bag(x + (i - (held - 1) / 2) * 5 + Math.floor(G.t * 16) % 2, y - 10, true);
       else skin.bin(x + Math.floor(G.t * 16) % 2, y - 10, true);
