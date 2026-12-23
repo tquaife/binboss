@@ -11,6 +11,7 @@ const LORRY_SPEED = 24;   // px/s
 const WORKER_SPEED = 20;  // px/s, slightly slower than the lorry
 const PICKUP_TIME = 0.35, EMPTY_TIME = 0.9, PUTDOWN_TIME = 0.35;
 const READY_TIME = 1.5;
+const PAUSE_TIME = 1;       // how long a worker stands still if called while already outside
 const DOCK_BACK = 17;     // distance behind the lorry centre where crew get on/off
 const LORRY_NOSE = 13;    // distance from the lorry centre to its front bumper
 // The turning circle at the end of a cul-de-sac: its tarmac, the circle the lorry drives
@@ -662,6 +663,11 @@ const classic = {
     rect(ctx, x - 6, y - 18, 12, 3, C.black);
     rect(ctx, x - 5, y - 17, Math.round(10 * f), 1, C.orange);
   },
+  alert(x, y) {                // an exclamation mark standing on (x, y)
+    x = Math.round(x); y = Math.round(y);
+    rect(ctx, x - 2, y - 10, 5, 10, C.black);
+    rect(ctx, x - 1, y - 9, 3, 5, C.red); rect(ctx, x - 1, y - 3, 3, 2, C.red);
+  },
   hudBar() { rect(ctx, 0, 0, W, HUD_H, C.hud); rect(ctx, 0, HUD_H - 1, W, 1, '#333'); },
   panel(x, y, w, h) {
     rect(ctx, x, y, w, h, C.white);
@@ -1164,6 +1170,11 @@ const modern = (() => {
       box(ctx, x - 6.5, y - 18.5, 13, 3.4, 1.7, 'rgba(20,24,30,0.9)');
       if (f > 0.05) box(ctx, x - 5.7, y - 17.7, 11.4 * f, 1.8, 0.9, lin(ctx, 0, y - 17.7, 0, y - 15.9, '#ffc860', '#ff8f1f'));
     },
+    alert(x, y) {
+      disc(ctx, x, y - 5.4, 5.4, 'rgba(255,255,255,0.97)');
+      disc(ctx, x, y - 5.4, 4.7, '#e02d22');
+      box(ctx, x - 0.9, y - 8.9, 1.8, 4.6, 0.8, '#ffffff'); disc(ctx, x, y - 2.8, 1, '#ffffff');
+    },
     hudBar() {
       ctx.fillStyle = lin(ctx, 0, 0, 0, HUD_H, '#2b3a46', '#1b262f'); ctx.fillRect(0, 0, W, HUD_H);
       ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(0, HUD_H - 0.6, W, 0.6);
@@ -1228,7 +1239,8 @@ function freshState(mode, team = null) {
     workers: (team ? team.crew.map(i => CREW[i]) : Array(MAX_CREW).fill(FREE_WORKER)).map((c, id) => ({
       id, name: c.name, speed: c.speed, range: c.range, tip: c.tip, state: 'aboard', x: 0, y: 0, bin: null, timer: 0, progress: 0,
       atDock: false, moving: false, face: 1,
-      emptied: 0, timeOut: 0,      // for the play-test file
+      pause: 0,                    // seconds left standing still, see dispatch
+      emptied: 0, timeOut: 0, timesPaused: 0,      // for the play-test file
     })),
     bins: map.houses.filter(h => h.bin).map(h => ({
       x: h.bin.x, y: h.bin.y, full: true, claimedBy: null, carried: false,
@@ -1300,8 +1312,14 @@ function dispatch(id) {
   if (!G || G.mode !== 'play') return false;
   const w = G.workers[id];
   if (!w) { flash(`YOU HAVE NO WORKER ${id + 1}`); sfx('err'); return false; }
+  if (w.state !== 'aboard') {                 // a penalty for hammering the number keys
+    w.pause = PAUSE_TIME;
+    w.timesPaused++;
+    flash(`WORKER ${id + 1} IS BUSY`);
+    sfx('err');
+    return false;
+  }
   if (!isStopped()) { flash('STOP THE LORRY FIRST! HOLD SPACE'); sfx('err'); return false; }
-  if (w.state !== 'aboard') { flash(`WORKER ${id + 1} IS BUSY`); sfx('err'); return false; }
   const d = dockPoint(id), { bin: best, dist } = nearestBin(id);
   if (!best) { flash('NO FULL BINS LEFT'); sfx('err'); return false; }
   if (dist > w.range) { flash(`TOO FAR FOR WORKER ${id + 1}, GET CLOSER`); sfx('err'); return false; }
@@ -1332,6 +1350,7 @@ function moveTo(w, tx, ty, dt) {
 
 function updateWorker(w, dt) {
   const stopped = G.lorry.stopped;
+  if (w.pause > 0) { w.pause -= dt; w.moving = false; return; }
   switch (w.state) {
     case 'aboard': return;
     case 'toBin':                       // step 1: walk to the bin...
@@ -1599,7 +1618,7 @@ function playtestReport(slip) {
     lorry: LORRIES[G.team.lorry],
     crew: G.team.crew.map((i, k) => ({
       ...CREW[i], range: CREW[i].range === Infinity ? 'any' : CREW[i].range,
-      emptied: G.workers[k].emptied, secondsOut: secs(G.workers[k].timeOut),
+      emptied: G.workers[k].emptied, secondsOut: secs(G.workers[k].timeOut), timesPaused: G.workers[k].timesPaused,
     })),
     result: { passed, emptied, total, seconds: secs(slip.time),
               secondsStopped: secs(G.timeStopped), secondsWaiting: secs(G.timeWaiting) },
@@ -1707,9 +1726,10 @@ function drawWorkers() {
     if (tipping) {
       skin.bin(x + Math.floor(G.t * 16) % 2, y - 10, true);
       skin.progress(x, y, Math.min(1, w.progress / w.tip));
-    } else {
+    } else if (w.pause <= 0) {
       skin.badge(w.id, x - 1, y - 13, false);
     }
+    if (w.pause > 0) skin.alert(x, y - (tipping ? 20 : 10));
   }
 }
 

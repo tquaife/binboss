@@ -64,9 +64,8 @@ try {
   snap('Lorry driving away, worker 1 chasing with a full bin');
 
   B.keys.space = true;
-  const emptiedBefore = G.emptied;
   ok(runUntil(() => w.state === 'returnBin'), 'step 2 completes once the lorry stops');
-  ok(!bin.full && G.emptied === emptiedBefore + 1, 'bin emptied and counted');
+  ok(!bin.full && w.emptied === 1 && G.emptied === G.workers.reduce((n, x) => n + x.emptied, 0), 'bin emptied and counted');
 
   ok(runUntil(() => w.state === 'toHome'), 'step 3: bin returned');
   ok(bin.x === home.x && bin.y === home.y && !bin.carried && !bin.claimedBy, 'bin back in its original spot and released');
@@ -188,6 +187,22 @@ try {
     B.indicate(wayOut); reach(at0);
     ok(at().dy === -1, `${end}: indicating ${wayOut} heads for the exit`);
   }
+  // calling a worker who is already outside makes them stand still for a second
+  B.chooseMap(0); B.newGame(); G = B.G; run(4); B.keys.space = true; step();
+  const pw = G.workers[0]; B.dispatch(0); B.dispatch(1); run(0.2);
+  const stood = { x: pw.x, y: pw.y }, other = { x: G.workers[1].x, y: G.workers[1].y };
+  B.dispatch(0); run(0.9);
+  ok(dist(pw, stood) === 0 && dist(G.workers[1], other) > 0, 'pressing a busy worker\'s number stops them, and only them');
+  snap('Paused worker'); B.setSkin('classic'); snap('Paused worker, classic'); B.setSkin('modern');
+  run(0.3); ok(dist(pw, stood) > 0 && pw.pause <= 0, 'they set off again after a second');
+  runUntil(() => pw.atDock && pw.state === 'toLorry'); run(0.2);
+  const done0 = pw.progress; B.dispatch(0); run(0.9);
+  ok(pw.progress === done0, 'tipping pauses too'); snap('Paused while tipping');
+  B.keys.space = false; run(0.2); B.dispatch(0);
+  ok(pw.pause === 1 && pw.timesPaused === 3, 'it counts while the lorry is moving, and again starts a fresh second');
+  B.keys.space = true;
+  ok(runUntil(() => pw.state === 'aboard'), 'and the job still gets finished');
+  B.keys.space = false;
   // stopping part of the way round
   B.newGame(); G = B.G;
   B.indicate('left'); reach('a'); reach('a2'); run(2);
