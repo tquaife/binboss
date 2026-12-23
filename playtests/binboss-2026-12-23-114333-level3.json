@@ -1,0 +1,87 @@
+{
+  "format": 1,
+  "played": "2026-12-23T11:43:33.579Z",
+  "level": 3,
+  "map": "LOOP THE LOOPS",
+  "settings": {
+    "map": 2,
+    "fee": 150,
+    "shift": 130,
+    "fine": 3,
+    "overtime": 10,
+    "passShare": 0.75
+  },
+  "lorry": {
+    "name": "TURBO TIPPER",
+    "cost": 60,
+    "speed": 46
+  },
+  "crew": [
+    {
+      "name": "STEADY",
+      "cost": 12,
+      "speed": 18,
+      "range": 70,
+      "tip": 1,
+      "emptied": 8,
+      "secondsOut": 86.1
+    },
+    {
+      "name": "STRONG",
+      "cost": 16,
+      "speed": 18,
+      "range": 60,
+      "tip": 0.3,
+      "emptied": 7,
+      "secondsOut": 86.7
+    },
+    {
+      "name": "ROOKIE",
+      "cost": 8,
+      "speed": 14,
+      "range": 45,
+      "tip": 1.8,
+      "emptied": 5,
+      "secondsOut": 87.7
+    },
+    {
+      "name": "SPRINTER",
+      "cost": 18,
+      "speed": 23,
+      "range": 70,
+      "tip": 1,
+      "emptied": 8,
+      "secondsOut": 94.9
+    }
+  ],
+  "result": {
+    "passed": true,
+    "emptied": 28,
+    "total": 33,
+    "seconds": 146.8,
+    "secondsStopped": 117.5,
+    "secondsWaiting": 8.7
+  },
+  "money": {
+    "fee": 150,
+    "lorry": 60,
+    "crew": 54,
+    "fines": 15,
+    "overtime": 20,
+    "profit": 1,
+    "savingsBefore": 10,
+    "savingsAfter": 11
+  },
+  "route": [
+    "in",
+    "a",
+    "a2",
+    "c2",
+    "c",
+    "b",
+    "b2",
+    "d2",
+    "d",
+    "out"
+  ]
+}

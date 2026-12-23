@@ -9,8 +9,9 @@
 const B = window.BinBoss, q = new URLSearchParams(location.search);
 const levelNo = +q.get('level'), part = +(q.get('part') || 0), parts = +(q.get('parts') || 1);
 const level = B.LEVELS[levelNo], DT = 1 / 10;
-// The bot reacts instantly, so its times are stretched to be nearer a person's.
-const PACE = 1.3;
+// The bot reacts instantly, so its times are stretched to be nearer a person's: in the first
+// play-test (playtests/) each level took 1.4 to 1.65 times the bot's best with the same team.
+const PACE = 1.5;
 
 // Ways round each map worth trying: everything, and short cuts for crew who walk far.
 const ROUTES = [

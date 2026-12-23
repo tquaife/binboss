@@ -1450,8 +1450,8 @@ function endGame() {
 // stats are here; `python3 tests/balance.py` plays every possible team to check them.
 const LORRIES = [
   { name: 'OLD FAITHFUL', cost: 40, speed: 24 },
-  { name: 'CITY HAULER', cost: 50, speed: 34 },
-  { name: 'TURBO TIPPER', cost: 60, speed: 46 },
+  { name: 'CITY HAULER', cost: 44, speed: 34 },
+  { name: 'TURBO TIPPER', cost: 48, speed: 46 },
 ];
 // speed: walking, px/s (must stay below every lorry). range: longest walk to a bin, px.
 // tip: seconds to empty a bin.

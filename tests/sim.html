@@ -239,9 +239,9 @@ try {
   ok(B.G.mode === 'hire' && B.G.map === B.MAPS[LEVELS[0].map], 'campaign opens the hiring screen');
   goTo(9); key('Enter');
   ok(B.G.mode === 'hire' && B.G.hire.note !== '', 'cannot start without a crew');
-  goTo(2); key('Enter'); goTo(8); key('Enter'); goTo(7); key('Enter');
-  ok(B.hireCost(B.G.hire.team) <= 100 && B.G.hire.team.crew.length === 1 && B.G.hire.note !== '', 'cannot spend more than savings plus fee');
-  goTo(8); key('Enter'); goTo(0); key('Enter'); goTo(3); key('Enter'); goTo(5); key('Enter');
+  goTo(2); key('Enter'); goTo(8); key('Enter'); goTo(7); key('Enter'); goTo(6); key('Enter');
+  ok(B.hireCost(B.G.hire.team) <= 100 && B.G.hire.team.crew.length === 2 && B.G.hire.note !== '', 'cannot spend more than savings plus fee');
+  goTo(8); key('Enter'); goTo(7); key('Enter'); goTo(0); key('Enter'); goTo(3); key('Enter'); goTo(5); key('Enter');
   ok(B.G.hire.team.lorry === 0 && B.G.hire.team.crew.join() === '0,2', 'crew can be hired and dropped again');
   snap('Hiring screen');
   B.setSkin('classic'); snap('Hiring screen, classic'); B.setSkin('modern');

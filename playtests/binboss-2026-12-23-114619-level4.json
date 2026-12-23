@@ -1,0 +1,88 @@
+{
+  "format": 1,
+  "played": "2026-12-23T11:46:19.300Z",
+  "level": 4,
+  "map": "CROSSROADS",
+  "settings": {
+    "map": 3,
+    "fee": 200,
+    "shift": 120,
+    "fine": 4,
+    "overtime": 20,
+    "passShare": 0.75
+  },
+  "lorry": {
+    "name": "CITY HAULER",
+    "cost": 50,
+    "speed": 34
+  },
+  "crew": [
+    {
+      "name": "STRONG",
+      "cost": 16,
+      "speed": 18,
+      "range": 60,
+      "tip": 0.3,
+      "emptied": 9,
+      "secondsOut": 57
+    },
+    {
+      "name": "SPRINTER",
+      "cost": 18,
+      "speed": 23,
+      "range": 70,
+      "tip": 1,
+      "emptied": 8,
+      "secondsOut": 76.4
+    },
+    {
+      "name": "RAMBLER",
+      "cost": 18,
+      "speed": 18,
+      "range": "any",
+      "tip": 0.9,
+      "emptied": 4,
+      "secondsOut": 106.8
+    },
+    {
+      "name": "VETERAN",
+      "cost": 28,
+      "speed": 23,
+      "range": 120,
+      "tip": 0.4,
+      "emptied": 6,
+      "secondsOut": 103.4
+    }
+  ],
+  "result": {
+    "passed": true,
+    "emptied": 27,
+    "total": 27,
+    "seconds": 126.7,
+    "secondsStopped": 93.3,
+    "secondsWaiting": 6.7
+  },
+  "money": {
+    "fee": 200,
+    "lorry": 50,
+    "crew": 80,
+    "fines": 0,
+    "overtime": 20,
+    "profit": 50,
+    "savingsBefore": 11,
+    "savingsAfter": 61
+  },
+  "route": [
+    "in",
+    "a3",
+    "b3",
+    "c3",
+    "c2",
+    "b2",
+    "a2",
+    "a1",
+    "b1",
+    "c1",
+    "out"
+  ]
+}
