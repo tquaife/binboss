@@ -225,11 +225,12 @@ function buildMap(def) {
   });
   m.nav = buildNav(m);
 
-  // Each house faces the road; its bin waits on the pavement in front of it.
+  // Each house faces the road; its bin waits on the pavement in front of it, at `spot`. `hasBin`
+  // is the standard layout, which sets how many bins the map has; see binSpots.
   const r = rng(m.seed);
   m.addHouses((x, y, w, h, face, bx, by, garden = m.garden[face]) =>
     m.houses.push({ x, y, w, h, face, garden, roof: ROOFS[Math.floor(r() * ROOFS.length)],
-                    bin: r() < m.binChance ? { x: bx, y: by } : null }));
+                    spot: { x: bx, y: by }, hasBin: r() < m.binChance }));
   return m;
 }
 
@@ -1222,8 +1223,23 @@ let G = null;
 
 const FREE_WORKER = { name: '', speed: WORKER_SPEED, range: Infinity, tip: EMPTY_TIME };
 
+// Where the bins are this time: always the same number on a map, outside houses picked by
+// `seed`, or in the standard layout without one.
+function binSpots(map, seed) {
+  const houses = [...map.houses], count = houses.filter(h => h.hasBin).length;
+  if (seed === null) return houses.filter(h => h.hasBin).map(h => h.spot);
+  const r = rng(seed);
+  for (let i = 0; i < count; i++) {
+    const j = i + Math.floor(r() * (houses.length - i));
+    [houses[i], houses[j]] = [houses[j], houses[i]];
+  }
+  return houses.slice(0, count).map(h => h.spot);
+}
+// A new layout every round, except in the tests, which need the same one each time.
+const newBinSeed = () => (window.BINBOSS_TEST ? null : Math.floor(Math.random() * 2 ** 32));
+
 // `team` is a campaign team { lorry, crew } of indexes; without one it is free play.
-function freshState(mode, team = null) {
+function freshState(mode, team = null, binSeed = newBinSeed()) {
   const map = MAPS[mapIndex];
   return {
     map,
@@ -1242,8 +1258,9 @@ function freshState(mode, team = null) {
       pause: 0,                    // seconds left standing still, see dispatch
       emptied: 0, timeOut: 0, timesPaused: 0,      // for the play-test file
     })),
-    bins: map.houses.filter(h => h.bin).map(h => ({
-      x: h.bin.x, y: h.bin.y, full: true, claimedBy: null, carried: false,
+    binSeed,
+    bins: binSpots(map, binSeed).map(({ x, y }) => ({
+      x, y, full: true, claimedBy: null, carried: false,
     })),
     emptied: 0,
     timeStopped: 0, timeWaiting: 0,      // lorry held by the player, and stuck at a junction or the exit
@@ -1614,6 +1631,7 @@ function playtestReport(slip) {
     played: new Date().toISOString(),
     level: slip.level + 1,
     map: G.map.name,
+    binSeed: G.binSeed,          // which houses had bins, see binSpots
     settings: { ...G.level, passShare: PASS_SHARE },
     lorry: LORRIES[G.team.lorry],
     crew: G.team.crew.map((i, k) => ({

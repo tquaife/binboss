@@ -242,6 +242,19 @@ try {
     const d0 = { x: G.map.nodes.in[0], y: G.map.nodes.in[1] };
     ok(G.bins.every(b => { const r = G.map.nav(d0, b); return r.dist < 1000 && onStreet(b) && r.pts.every(onStreet); }), `${G.map.name}: every bin can be reached`);
   }
+  // ---- random bins
+  for (const [i, m] of B.MAPS.entries()) {
+    B.chooseMap(i - B.MAPS.indexOf(B.G.map));
+    const where = seed => B.freshState('play', null, seed).bins.map(b => b.x + ',' + b.y).sort().join(' ');
+    const std = B.freshState('play').bins.length, sets = [1, 2, 3, 4e9].map(where);
+    ok(new Set(sets).size === 4 && sets.every(s => new Set(s.split(' ')).size === std) && where(1) === sets[0],
+       `${m.name}: different seeds put the bins outside different houses, always ${std} of them`);
+    const seen = new Set(); for (let s = 0; s < 200; s++) where(s * 7919).split(' ').forEach(p => seen.add(p));
+    const from = { x: m.nodes.in[0], y: m.nodes.in[1] };
+    ok(seen.size === m.houses.length && m.houses.every(h => { const r = m.nav(from, h.spot); return r.dist < 1000 && [h.spot, ...r.pts].every(p =>
+         m.bandRects.some(q => p.x >= q[0] && p.x <= q[2] && p.y >= q[1] && p.y <= q[3]) || m.bulbs.some(o => dist(p, o) <= o.band)); }),
+       `${m.name}: all ${m.houses.length} houses get a turn, and crew can reach every one`);
+  }
   // ---- campaign
   const { LORRIES, CREW, LEVELS } = B, fresh = { level: 0, savings: 0, best: 0, team: { lorry: 0, crew: [] } };
   ok(Math.max(...CREW.map(c => c.speed)) < Math.min(...LORRIES.map(l => l.speed)), 'every lorry is faster than every worker');
