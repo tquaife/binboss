@@ -1647,13 +1647,33 @@ function payTip(slip, level, team, route, item = 'BIN') {
 
 // Progress is kept in this browser. `team` is the last one hired.
 const SAVE_KEY = 'binboss-campaign';
-// Any level can fall on a recycling day. It is decided on reaching the level and saved, so going
-// back to the title or trying again doesn't change it.
-const RECYCLING_CHANCE = 1 / 3;
-const isRecyclingDay = () => !window.BINBOSS_TEST && Math.random() < RECYCLING_CHANCE;
-const newCampaign = best => ({ level: 0, savings: 0, best, recycling: isRecyclingDay(), team: { lorry: 0, crew: [] } });
+// Which levels fall on a recycling day is settled when a campaign starts, and saved, so going back
+// to the title or trying again doesn't change it. One level, picked at random, always does; each
+// of the others may too. `from` is the first level still to be reached, for older saves.
+const RECYCLING_CHANCE = 1 / 5;
+function recyclingDays(from = 0) {
+  const sure = from + Math.floor(Math.random() * (LEVELS.length - from));
+  return LEVELS.map((_, i) => i >= from && (i === sure || Math.random() < RECYCLING_CHANCE));
+}
+const noRecycling = () => LEVELS.map(() => false);         // the tests choose for themselves
+function newCampaign(best) {
+  const days = window.BINBOSS_TEST ? noRecycling() : recyclingDays();
+  return { level: 0, savings: 0, best, days, recycling: days[0], team: { lorry: 0, crew: [] } };
+}
 let campaign = loadCampaign();
 let confirmReset = false;
+
+// Saves from before the days were settled in advance keep the day they were on. If that was a
+// bin day, one of the levels still to come gets the recycling.
+function savedDays(c) {
+  let days = c.days;
+  if (!Array.isArray(days) || days.length !== LEVELS.length || !days.every(d => typeof d === 'boolean')) {
+    const now = c.recycling === true, next = c.level + 1;
+    days = !now && next < LEVELS.length ? recyclingDays(next) : noRecycling();
+    days[c.level] = now;
+  }
+  return { days, recycling: days[c.level] };
+}
 
 function loadCampaign() {
   try {
@@ -1664,8 +1684,7 @@ function loadCampaign() {
     if (c && whole(c.level) && c.level < LEVELS.length && whole(c.savings) && whole(c.best) &&
         LORRIES[c.team.lorry] && Array.isArray(c.team.crew) && c.team.crew.length <= MAX_CREW &&
         c.team.crew.every(i => CREW[i]))
-      return { level: c.level, savings: c.savings, best: c.best,
-               recycling: typeof c.recycling === 'boolean' ? c.recycling : isRecyclingDay(), team: { lorry: c.team.lorry, crew: c.team.crew } };
+      return { level: c.level, savings: c.savings, best: c.best, ...savedDays(c), team: { lorry: c.team.lorry, crew: c.team.crew } };
   } catch (e) { /* nothing saved, or storage unavailable */ }
   return newCampaign(0);
 }
@@ -1739,7 +1758,7 @@ function finishLevel() {
     campaign = newCampaign(Math.max(campaign.best, slip.after));
   } else if (slip.passed) {
     campaign.level++;
-    campaign.recycling = isRecyclingDay();
+    campaign.recycling = !!(campaign.days && campaign.days[campaign.level]);
   }
   saveCampaign();
   savePlaytest(playtestReport(slip));
@@ -2305,7 +2324,7 @@ if (touchFirst()) setTouch(true);
 
 // Hooks for tests and for poking at the game from the console.
 window.BinBoss = {
-  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, todaysLevel, waysOn, nearestBin, settle, payTip, textWidth, playtestReport, minimumBins, hireCost, freshState,
+  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, todaysLevel, recyclingDays, savedDays, waysOn, nearestBin, settle, payTip, textWidth, playtestReport, minimumBins, hireCost, freshState,
   get campaign() { return campaign; }, set campaign(c) { campaign = c; }, set G(g) { G = g; },
   showCampaignTitle, openHire, startLevel, chooseMap, indicate, newGame, update, dispatch, dockPoint, render, pads, setTouch, pauseGame, get touch() { return touch; },
   setSkin: name => setSkin(name === 'classic' ? classic : modern),

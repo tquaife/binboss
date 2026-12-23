@@ -456,6 +456,19 @@ try {
   press('Escape');
   ok(B.G.mode === 'title' && B.G.map === m0, 'escape on the results screen goes back to the title');
 
+  // ---- which campaign levels are recycling days
+  {
+    const count = [0, 0, 0, 0], n = 8000; let none = 0, total = 0;
+    for (let i = 0; i < n; i++) { const d = B.recyclingDays(); d.forEach((x, k) => { count[k] += x; }); const t = d.filter(Boolean).length; total += t; if (!t) none++; }
+    ok(!none && count.every(c => Math.abs(c / n - 0.4) < 0.04), `every campaign has a recycling day, equally likely on each level (${count.map(c => Math.round(100 * c / n)).join(', ')}%, ${(total / n).toFixed(2)} a campaign)`);
+    const old = (level, recycling) => Array.from({ length: 200 }, () => B.savedDays({ level, recycling }));
+    ok(old(1, false).every(s => !s.recycling && !s.days[0] && !s.days[1] && (s.days[2] || s.days[3])) && old(1, true).every(s => s.recycling && s.days.filter(Boolean).length === 1)
+       && old(3, false).every(s => !s.recycling), 'an older save keeps its day, and gets a recycling day later if it was a bin day');
+    const days = [false, true, false, true]; ok(B.savedDays({ level: 1, days, recycling: false }).days === days && B.savedDays({ level: 1, days }).recycling, 'a newer save keeps its days');
+    B.campaign = { level: 0, savings: 0, best: 0, days, recycling: false, team: { lorry: 0, crew: [0] } };
+    const got = [0, 1, 2].map(() => { finish({ lorry: 0, crew: [0, 1] }, 0, 0); return B.campaign.recycling; });
+    ok(got.join() === 'true,false,true', 'each level takes its day from the plan');
+  }
   // ---- touch controls
   {
     const P = B.pads, touchOn = (el, type, id = 1) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: id, pointerType: 'touch' }));
