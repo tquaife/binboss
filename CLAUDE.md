@@ -27,8 +27,9 @@ binBoss is an HTML5 arcade game, originally retro 8-bit in style: the player man
   - Overtime after the shift rather than a hard stop; no replaying levels for money; permanent upgrades are for later; the old game stays as free play.
   - Savings never drop below zero and the cheapest team is always affordable (the council advances the fee), so there are no dead ends.
   - Claude added the rule that the council only pays if three quarters of the bins are emptied (`PASS_SHARE`), because otherwise driving straight through made a profit. The user was told, but hasn't play-tested it.
-  - The aim of the balance is that no one team is best on every level. After changing any stat, price, fee or shift, run the balance bot. The bot's times are stretched by `PACE`, set to 1.5 from the first play-test (one campaign): refine it as more files arrive.
+  - The aim of the balance is that no one team is best on every level. After changing any stat, price, fee or shift, run the balance bot. The bot's times are stretched by `PACE`, set to 1.5 from the first play-tests (one campaign each by two players): refine it as more files arrive.
   - Lorry prices were cut from £40/50/60 to £40/44/48 after that play-test, with the user's agreement. The lorry only drives for 15 to 27 seconds of a level, so speed saves little and the dear lorries never paid off.
+  - The fees for levels 2 and 3 were raised from £125 and £150 to £140 and £175 after the user's own play-test, with their agreement, because levels 1 to 3 all paid about the same. The two players averaged about 1.35 and 1.5 times the bot's best time, so `PACE` stayed at 1.5.
 - **Play-test files** (December 2026): the user asked for campaign stats to be saved to a new file each time, without any option or mention in the game. After every campaign level, `savePlaytest` downloads `binboss-<date>-<time>-level<n>.json` (contents: `playtestReport`), only when the page is opened from disk (`file:`). The user moves them into `playtests/`. Use them to refine `PACE` and check prices, fees and shifts; each file records the prices it was played with.
 - The user asked for a more detailed, less retro look with the original graphics kept as a **hidden option**. `G` switches between them. Don't mention the key on screen, in `index.html` or on the title screen.
 - **Later: touch controls for an Android tablet** (discussed December 2026, on hold until the user raises it). The goal is to put the game on a tablet. Today only the hire screen responds to taps.
@@ -52,7 +53,7 @@ There is no build step, package manager or server. The game is plain JavaScript 
   ```
   python3 tests/balance.py
   ```
-  `--raw out` also saves every run to `out.json`, for trying other fees or shifts without replaying. The bot compares teams; it doesn't predict a person's score.
+  Add level numbers to check only those (`tests/balance.py 2 3`). `--raw out` also saves every run to `out.json`, for trying other fees or shifts without replaying. The bot compares teams; it doesn't predict a person's score.
 - **See the game:** `--screenshot=out.png --window-size=1000,8000` on the same URL renders the PASS list plus canvas snapshots taken mid-test. On `index.html` it renders the title screen.
 
 ## Architecture

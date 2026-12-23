@@ -1466,8 +1466,8 @@ const CREW = [
 // shift: seconds before overtime starts. fine: per missed bin. overtime: per 10s started.
 const LEVELS = [
   { map: 0, fee: 100, shift: 150, fine: 2, overtime: 5 },
-  { map: 1, fee: 125, shift: 160, fine: 3, overtime: 5 },
-  { map: 2, fee: 150, shift: 130, fine: 3, overtime: 10 },
+  { map: 1, fee: 140, shift: 160, fine: 3, overtime: 5 },
+  { map: 2, fee: 175, shift: 130, fine: 3, overtime: 10 },
   { map: 3, fee: 200, shift: 120, fine: 4, overtime: 20 },
 ];
 const MAX_CREW = 4;

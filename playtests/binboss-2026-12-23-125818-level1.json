@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "played": "2026-12-23T12:58:18.821Z",
+  "level": 1,
+  "map": "U-SHAPED STREET",
+  "settings": {
+    "map": 0,
+    "fee": 100,
+    "shift": 150,
+    "fine": 2,
+    "overtime": 5,
+    "passShare": 0.75
+  },
+  "lorry": {
+    "name": "OLD FAITHFUL",
+    "cost": 40,
+    "speed": 24
+  },
+  "crew": [
+    {
+      "name": "ROOKIE",
+      "cost": 8,
+      "speed": 14,
+      "range": 45,
+      "tip": 1.8,
+      "emptied": 6,
+      "secondsOut": 72.1
+    },
+    {
+      "name": "STEADY",
+      "cost": 12,
+      "speed": 18,
+      "range": 70,
+      "tip": 1,
+      "emptied": 7,
+      "secondsOut": 63.6
+    },
+    {
+      "name": "STRONG",
+      "cost": 16,
+      "speed": 18,
+      "range": 60,
+      "tip": 0.3,
+      "emptied": 7,
+      "secondsOut": 65.8
+    }
+  ],
+  "result": {
+    "passed": true,
+    "emptied": 20,
+    "total": 20,
+    "seconds": 104.5,
+    "secondsStopped": 70.2,
+    "secondsWaiting": 7.1
+  },
+  "money": {
+    "fee": 100,
+    "lorry": 40,
+    "crew": 36,
+    "fines": 0,
+    "overtime": 0,
+    "profit": 24,
+    "savingsBefore": 0,
+    "savingsAfter": 24
+  },
+  "route": [
+    "in",
+    "a",
+    "b",
+    "out"
+  ]
+}

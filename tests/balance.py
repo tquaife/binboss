@@ -2,6 +2,7 @@
 """Play every possible team on every campaign level and report which make money.
 
     python3 tests/balance.py            # all levels
+    python3 tests/balance.py 2 3        # only levels 2 and 3
     python3 tests/balance.py --raw out  # also save every result to out.json
 
 The bot is steady but not clever, so use it to compare teams, not to predict a person's score.
@@ -45,8 +46,9 @@ def report(n, data):
 
 def main():
     merged = {}
+    levels = [int(a) - 1 for a in sys.argv[1:] if a.isdigit()] or range(LEVELS)
     with cf.ThreadPoolExecutor(JOBS) as pool:
-        for level, data in pool.map(run, [(l, p) for l in range(LEVELS) for p in range(PARTS)]):
+        for level, data in pool.map(run, [(l, p) for l in levels for p in range(PARTS)]):
             if level in merged: merged[level]['rows'] += data['rows']
             else: merged[level] = data
     for n in sorted(merged): report(n, merged[n])
