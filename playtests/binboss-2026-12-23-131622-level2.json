@@ -1,0 +1,88 @@
+{
+  "format": 1,
+  "played": "2026-12-23T13:16:22.612Z",
+  "level": 2,
+  "map": "CUL-DE-SACS",
+  "settings": {
+    "map": 1,
+    "fee": 140,
+    "shift": 160,
+    "fine": 3,
+    "overtime": 5,
+    "passShare": 0.75
+  },
+  "lorry": {
+    "name": "CITY HAULER",
+    "cost": 44,
+    "speed": 34
+  },
+  "crew": [
+    {
+      "name": "STEADY",
+      "cost": 12,
+      "speed": 18,
+      "range": 70,
+      "tip": 1,
+      "emptied": 10,
+      "secondsOut": 100.8
+    },
+    {
+      "name": "STRONG",
+      "cost": 16,
+      "speed": 18,
+      "range": 60,
+      "tip": 0.3,
+      "emptied": 7,
+      "secondsOut": 94.8
+    },
+    {
+      "name": "VETERAN",
+      "cost": 28,
+      "speed": 23,
+      "range": 120,
+      "tip": 0.4,
+      "emptied": 6,
+      "secondsOut": 64.4
+    },
+    {
+      "name": "RAMBLER",
+      "cost": 18,
+      "speed": 18,
+      "range": "any",
+      "tip": 0.9,
+      "emptied": 6,
+      "secondsOut": 82.9
+    }
+  ],
+  "result": {
+    "passed": true,
+    "emptied": 29,
+    "total": 30,
+    "seconds": 142.4,
+    "secondsStopped": 89.4,
+    "secondsWaiting": 19.5
+  },
+  "money": {
+    "fee": 140,
+    "lorry": 44,
+    "crew": 74,
+    "fines": 3,
+    "overtime": 0,
+    "profit": 19,
+    "savingsBefore": 14,
+    "savingsAfter": 33
+  },
+  "route": [
+    "in",
+    "a",
+    "a2",
+    "a",
+    "b",
+    "b2",
+    "b",
+    "c",
+    "c2",
+    "c",
+    "out"
+  ]
+}

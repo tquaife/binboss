@@ -1,0 +1,87 @@
+{
+  "format": 1,
+  "played": "2026-12-23T13:19:12.687Z",
+  "level": 3,
+  "map": "LOOP THE LOOPS",
+  "settings": {
+    "map": 2,
+    "fee": 175,
+    "shift": 130,
+    "fine": 3,
+    "overtime": 10,
+    "passShare": 0.75
+  },
+  "lorry": {
+    "name": "CITY HAULER",
+    "cost": 44,
+    "speed": 34
+  },
+  "crew": [
+    {
+      "name": "STRONG",
+      "cost": 16,
+      "speed": 18,
+      "range": 60,
+      "tip": 0.3,
+      "emptied": 9,
+      "secondsOut": 65.8
+    },
+    {
+      "name": "VETERAN",
+      "cost": 28,
+      "speed": 23,
+      "range": 120,
+      "tip": 0.4,
+      "emptied": 9,
+      "secondsOut": 87.3
+    },
+    {
+      "name": "RAMBLER",
+      "cost": 18,
+      "speed": 18,
+      "range": "any",
+      "tip": 0.9,
+      "emptied": 8,
+      "secondsOut": 100.9
+    },
+    {
+      "name": "SPRINTER",
+      "cost": 18,
+      "speed": 23,
+      "range": 70,
+      "tip": 1,
+      "emptied": 7,
+      "secondsOut": 70
+    }
+  ],
+  "result": {
+    "passed": true,
+    "emptied": 33,
+    "total": 33,
+    "seconds": 142.1,
+    "secondsStopped": 114.9,
+    "secondsWaiting": 0
+  },
+  "money": {
+    "fee": 175,
+    "lorry": 44,
+    "crew": 80,
+    "fines": 0,
+    "overtime": 20,
+    "profit": 31,
+    "savingsBefore": 33,
+    "savingsAfter": 64
+  },
+  "route": [
+    "in",
+    "a",
+    "a2",
+    "c2",
+    "c",
+    "b",
+    "b2",
+    "d2",
+    "d",
+    "out"
+  ]
+}

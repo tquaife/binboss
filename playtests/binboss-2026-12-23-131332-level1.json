@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "played": "2026-12-23T13:13:32.078Z",
+  "level": 1,
+  "map": "U-SHAPED STREET",
+  "settings": {
+    "map": 0,
+    "fee": 100,
+    "shift": 150,
+    "fine": 2,
+    "overtime": 5,
+    "passShare": 0.75
+  },
+  "lorry": {
+    "name": "TURBO TIPPER",
+    "cost": 48,
+    "speed": 46
+  },
+  "crew": [
+    {
+      "name": "ROOKIE",
+      "cost": 8,
+      "speed": 14,
+      "range": 45,
+      "tip": 1.8,
+      "emptied": 6,
+      "secondsOut": 81.1
+    },
+    {
+      "name": "STEADY",
+      "cost": 12,
+      "speed": 18,
+      "range": 70,
+      "tip": 1,
+      "emptied": 6,
+      "secondsOut": 84.6
+    },
+    {
+      "name": "STRONG",
+      "cost": 16,
+      "speed": 18,
+      "range": 60,
+      "tip": 0.3,
+      "emptied": 7,
+      "secondsOut": 75.4
+    }
+  ],
+  "result": {
+    "passed": true,
+    "emptied": 19,
+    "total": 20,
+    "seconds": 118.3,
+    "secondsStopped": 86.3,
+    "secondsWaiting": 17
+  },
+  "money": {
+    "fee": 100,
+    "lorry": 48,
+    "crew": 36,
+    "fines": 2,
+    "overtime": 0,
+    "profit": 14,
+    "savingsBefore": 0,
+    "savingsAfter": 14
+  },
+  "route": [
+    "in",
+    "a",
+    "b",
+    "out"
+  ]
+}
