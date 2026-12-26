@@ -30,6 +30,10 @@ const RED_TIME = 6, AMBER_TIME = 1;
 const TWO_SHOPS = 0.2, TWO_BINS = 0.3, BIG_TIP = 1.5;
 const TURN_IN = Math.sqrt(TURN_R * TURN_R + 2 * TURN_R * SWING_R);   // the turn starts this far before the centre
 const STEP = 1 / 60;
+// Back at the depot: seconds to empty the lorry. The clock for the shift has stopped by then.
+const UNLOAD_TIME = 2.5;
+// What the weather does to the speed of the lorry and of the crew.
+const WEATHER = { dry: { lorry: 1, crew: 1 }, rain: { lorry: 0.9, crew: 0.9 }, snow: { lorry: 0.8, crew: 0.7 } };
 
 const C = {
   grass: '#4a9c3a', grassDark: '#3b8030', grassLight: '#62b34c', shadow: '#2f6b25',
@@ -260,14 +264,168 @@ const MAPS = [
 ];
 let mapIndex = 0;
 
+// The campaign's maps, one for each working day. They are bigger than the screen, which scrolls,
+// and start and end at a depot: `yard`, `shed` and `pit` (the tip) are rectangles [x, y, w, h].
+// With two gates, `in` and `out` are on different roads; with one they are the same point, and the
+// first junction is a choice of which way to go. Houses, dashes, ponds and trees are put in by
+// `furnish`: `bins` is how many houses put bins out, `shopCount` how many are always shops.
+const WEEK_MAPS = [
+  bigMap({
+    name: 'WASTE MALLING', w: 480, h: 320, seed: 21, bins: 42, shopCount: 1, pondCount: 2,
+    // round the outside, with a road across the middle and a cul-de-sac
+    nodes: {
+      in: [36, 120], out: [36, 200], a: [100, 120], z: [100, 200],
+      a1: [100, 40], b1: [240, 40], c1: [440, 40], d: [440, 160], e: [330, 160],
+      a2: [100, 280], b2: [240, 280], c2: [440, 280],
+    },
+    roads: ['in a', 'a a1', 'a1 b1', 'b1 c1', 'c1 d', 'd c2', 'c2 b2', 'b2 a2', 'a2 z', 'z out', 'a z', 'b1 b2', 'd e'],
+    depot: { yard: [4, 98, 54, 124], shed: [8, 142, 28, 36], pit: [40, 146, 14, 28] },
+  }),
+  bigMap({
+    name: 'LITTERHAMPTON', w: 560, h: 320, seed: 32, bins: 46, shopCount: 1, pondCount: 2,
+    // three cul-de-sacs inside a ring
+    nodes: {
+      in: [524, 120], out: [524, 200], a: [460, 120], z: [460, 200],
+      a1: [460, 40], b1: [250, 40], c1: [60, 40], c: [60, 160], c2: [60, 280], b2: [370, 280], a2: [460, 280],
+      p: [250, 160], q: [150, 160], r: [370, 160],
+    },
+    roads: ['in a', 'a a1', 'a1 b1', 'b1 c1', 'c1 c', 'c c2', 'c2 b2', 'b2 a2', 'a2 z', 'z out', 'a z', 'b1 p', 'c q', 'b2 r'],
+    depot: { yard: [502, 98, 54, 124], shed: [524, 142, 28, 36], pit: [506, 146, 14, 28] },
+  }),
+  bigMap({
+    name: 'TIPPING NORTON', w: 560, h: 400, seed: 43, bins: 50, shopCount: 2, pondCount: 3,
+    // the road from top to bottom goes over the one across the middle
+    nodes: {
+      in: [280, 376], out: [280, 376], j: [280, 320],
+      a: [60, 320], b: [200, 320], c: [500, 320], d: [60, 200], e: [380, 200], f: [500, 200],
+      g: [60, 60], h: [200, 60], i: [380, 60], k: [500, 60],
+    },
+    roads: ['in j', 'j out', 'j b', 'b a', 'j c', 'a d', 'd g', 'd e', 'e f', 'c f', 'f k', 'g h', 'h i', 'i k', 'h b', 'i e'],
+    bridges: [[200, 200, 'down']],
+    depot: { yard: [234, 352, 92, 46], shed: [238, 358, 26, 36], pit: [298, 360, 24, 32] },
+  }),
+  bigMap({
+    name: 'BINCHESTER', w: 560, h: 480, seed: 54, bins: 52, shopCount: 2, pondCount: 4,
+    // the depot is in the middle of the town, with two sets of traffic lights to its left
+    nodes: {
+      in: [290, 218], out: [290, 218], j: [290, 160],
+      a1: [60, 40], b1: [180, 40], d1: [500, 40], a2: [60, 160], b2: [180, 160], c2: [400, 160], d2: [500, 160],
+      a3: [60, 320], b3: [180, 320], c3: [400, 320], d3: [500, 320], a4: [60, 440], b4: [180, 440], d4: [500, 440],
+    },
+    roads: ['in j', 'j out', 'b2 j', 'j c2', 'a1 b1', 'b1 d1', 'a2 b2', 'c2 d2', 'a3 b3', 'b3 c3', 'c3 d3', 'a4 b4', 'b4 d4',
+            'a1 a2', 'a2 a3', 'a3 a4', 'b1 b2', 'b2 b3', 'b3 b4', 'c2 c3', 'd1 d2', 'd2 d3', 'd3 d4'],
+    depot: { yard: [244, 202, 92, 44], shed: [248, 206, 26, 36], pit: [308, 208, 24, 32] },
+  }),
+  bigMap({
+    name: 'MILTON CLEANS', w: 640, h: 480, seed: 65, bins: 54, shopCount: 3, pondCount: 3,
+    // a grid with four sets of traffic lights, and cul-de-sacs down the left
+    nodes: {
+      in: [320, 236], out: [320, 236], j: [320, 180],
+      a1: [90, 60], b1: [240, 60], c1: [400, 60], d1: [580, 60], a2: [90, 180], b2: [240, 180], c2: [400, 180], d2: [580, 180],
+      a3: [90, 300], b3: [240, 300], c3: [400, 300], d3: [580, 300], a4: [90, 420], b4: [240, 420], c4: [400, 420], d4: [580, 420],
+    },
+    roads: ['in j', 'j out', 'b2 j', 'j c2', 'a1 b1', 'b1 c1', 'c1 d1', 'a2 b2', 'c2 d2', 'a3 b3', 'b3 c3', 'c3 d3', 'a4 b4', 'b4 c4', 'c4 d4',
+            'b1 b2', 'b2 b3', 'b3 b4', 'c1 c2', 'c2 c3', 'c3 c4', 'd1 d2', 'd2 d3', 'd3 d4'],
+    depot: { yard: [276, 215, 88, 43], shed: [280, 219, 25, 35], pit: [336, 220, 24, 32] },
+  }),
+  bigMap({
+    name: 'BURY ST BINMUNDS', w: 720, h: 480, seed: 76, bins: 50, shopCount: 3, pondCount: 4,
+    // a bit of everything: two bridges, a crossroads and two cul-de-sacs, with the depot in the middle
+    nodes: {
+      in: [360, 298], out: [360, 298], j: [360, 240],
+      a1: [60, 40], b1: [180, 40], c1: [540, 40], d1: [660, 40], b2: [180, 140], c2: [540, 140], d2: [660, 140],
+      a3: [60, 240], d3: [660, 240], b4: [180, 340], p: [262, 340], c4: [540, 340], q: [458, 340],
+      a5: [60, 440], b5: [180, 440], c5: [540, 440], d5: [660, 440],
+    },
+    roads: ['in j', 'j out', 'a3 j', 'j d3', 'a1 b1', 'b1 c1', 'c1 d1', 'b2 c2', 'c2 d2', 'a5 b5', 'b5 c5', 'c5 d5',
+            'a1 a3', 'a3 a5', 'b1 b2', 'b2 b4', 'b4 b5', 'c1 c2', 'c2 c4', 'c4 c5', 'd1 d2', 'd2 d3', 'd3 d5', 'b4 p', 'c4 q'],
+    bridges: [[180, 240, 'down'], [540, 240, 'across']],
+    depot: { yard: [318, 278, 84, 46], shed: [322, 282, 23, 38], pit: [376, 284, 22, 32] },
+  }),
+];
+
+function bigMap(def) {
+  return buildMap({
+    roadHalf: 12, bandHalf: 18, holdBack: 34, garden: { left: 3, right: 3, up: 3, down: 3 },
+    dashesDown: [], dashesAcross: [], signs: [], arrows: [], ponds: [], trees: [], ...def,
+  });
+}
+
+// Fill in a big map: houses round the turning circles and along both sides of every road, centre
+// lines, then ponds and trees wherever there is room. It only depends on the map's seed.
+function furnish(m) {
+  const r = rng(m.seed), boxes = [m.depot.yard];
+  const hits = ([x, y, w, h], [x0, y0, x1, y1], gap) => x < x1 + gap && x + w > x0 - gap && y < y1 + gap && y + h > y0 - gap;
+  const free = (b, gap) => b[0] >= 1 && b[1] >= 1 && b[0] + b[2] <= m.w - 1 && b[1] + b[3] <= m.h - 1
+    && !m.bandRects.some(o => hits(b, o, gap))
+    && !m.bulbs.some(o => Math.hypot(Math.max(b[0], Math.min(o.x, b[0] + b[2])) - o.x, Math.max(b[1], Math.min(o.y, b[1] + b[3])) - o.y) < o.band + gap)
+    && !boxes.some(([x, y, w, h]) => hits(b, [x, y, x + w, y + h], gap));
+  const house = (b, face, x, y, garden = m.garden[face]) => {
+    if (!free(b, 2)) return false;
+    boxes.push(b);
+    m.houses.push({ x: b[0], y: b[1], w: b[2], h: b[3], face, garden, roof: ROOFS[Math.floor(r() * ROOFS.length)], spot: { x, y }, hasBin: false });
+    return true;
+  };
+  const facing = (dx, dy) => (dx > 0 ? 'right' : dx < 0 ? 'left' : dy > 0 ? 'down' : 'up');
+
+  for (const { x, y, dx, dy } of m.bulbs) {
+    // `along` the road's direction and `off` to the side of it, from the middle of the circle
+    const at = (along, off, long, wide, fx, fy, bx, by) => {
+      const cx = x + dx * along - dy * off, cy = y + dy * along + dx * off, w = dx ? long : wide, h = dx ? wide : long;
+      house([cx - w / 2, cy - h / 2, w, h], facing(fx, fy), x + dx * bx - dy * by, y + dy * bx + dx * by, 5.5);
+    };
+    for (const d of [-12, 12]) {
+      at(44.5, d, 19, 20, -dx, -dy, 26.4, d);
+      for (const side of [-1, 1]) at(d, 43.5 * side, 22, 17, dy * side, -dx * side, d, 26.4 * side);
+    }
+  }
+  for (const road of m.roads) {
+    const [p, q] = road.split(' ');
+    if (/^(in|out)$/.test(p) || /^(in|out)$/.test(q)) continue;
+    const [ax, ay] = m.nodes[p], [bx, by] = m.nodes[q], across = ay === by;
+    const lo = across ? Math.min(ax, bx) : Math.min(ay, by), hi = across ? Math.max(ax, bx) : Math.max(ay, by);
+    for (const side of [-1, 1]) for (let t = lo - 18; t < hi;) {
+      const long = across ? 22 : 18, mid = t + long / 2;
+      const ok = across ? house([t, side < 0 ? ay - 38 : ay + 21, long, 17], side < 0 ? 'down' : 'up', mid, ay + 15 * side)
+                        : house([side < 0 ? ax - 38 : ax + 21, t, 17, long], side < 0 ? 'right' : 'left', ax + 15 * side, mid);
+      t += ok ? long + 4 + Math.floor(r() * 5) : 2;
+    }
+    // the centre line stops short of junctions, turning circles and bridges
+    const end = n => (isDeadEnd(m, n) ? 34 : 18), low = (across ? ax < bx : ay < by) ? p : q, high = low === p ? q : p;
+    let from = lo + end(low);
+    const crossed = m.bridges.map(b => (across ? [b.x, b.y - ay] : [b.y, b.x - ax])).filter(([t, off]) => off === 0 && t > lo && t < hi);
+    for (const to of [...crossed.map(([t]) => t - 20).sort((i, j) => i - j), hi - end(high)]) {
+      (across ? m.dashesAcross : m.dashesDown).push(across ? [from, ay, to - from - 3] : [ax, from, to - from - 3]);
+      from = to + 40;
+    }
+  }
+  // which houses put bins out in the standard layout, and which are the shops
+  const order = [...m.houses];
+  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  if (order.length < m.bins) throw new Error(`${m.name} only has room for ${order.length} houses`);
+  order.slice(0, m.bins).forEach(h => { h.hasBin = true; });
+  m.shops = order.slice(0, m.shopCount);
+
+  const spot = (w, h) => [Math.round(r() * (m.w - w)), Math.round(r() * (m.h - h)), w, h];
+  for (let i = 0; i < 4000 && m.ponds.length < m.pondCount; i++) {
+    const b = spot(28 + Math.floor(r() * 12), 18 + Math.floor(r() * 8));
+    if (free(b, 5)) { m.ponds.push(b); boxes.push(b); }
+  }
+  for (let i = 0; i < 2500; i++) {
+    const b = spot(10, 10);
+    if (free(b, 1)) { m.trees.push([b[0] + 5, b[1] + 5]); boxes.push(b); }
+  }
+}
+
 function buildMap(def) {
-  const m = { ...def, best: 0, houses: [], links: {}, backgrounds: {} };
+  const m = { w: W, h: MAP_H, ...def, best: 0, houses: [], links: {}, backgrounds: {} };
   for (const n in m.nodes) m.links[n] = [];
   for (const road of m.roads) {
     const [p, q] = road.split(' ');
     m.links[p].push(q); m.links[q].push(p);
   }
-  m.crossroads = Object.keys(m.nodes).filter(n => m.links[n].length === 4);
+  // (a depot with one gate has two roads on top of one another there)
+  m.crossroads = Object.keys(m.nodes).filter(n => m.links[n].length === 4 && !(m.links[n].includes('in') && m.links[n].includes('out')));
   m.bridges = (m.bridges || []).map(([x, y, over]) => ({ x, y, across: over === 'across', road: m.roadHalf, band: m.bandHalf }));
   m.roadRects = m.roads.map(r => roadRect(m, r, m.roadHalf));
   m.bandRects = m.roads.map(r => roadRect(m, r, m.bandHalf));
@@ -277,6 +435,8 @@ function buildMap(def) {
     return { x, y, ...heading(m, m.links[n][0], n), road: BULB_R, band: BULB_R + m.bandHalf - m.roadHalf };
   });
   m.nav = buildNav(m);
+
+  if (m.depot) { furnish(m); return m; }
 
   // Each house faces the road; its bin waits on the pavement in front of it, at `spot`. `hasBin`
   // is the standard layout, which sets how many bins the map has; see binSpots.
@@ -288,13 +448,13 @@ function buildMap(def) {
 }
 
 // Rectangle [x0, y0, x1, y1] covered by a road, squared off at its nodes. The ends at `in`
-// and `out` run on well past the screen, because crew can be behind the lorry out there.
+// and `out` run on past the lorry, because crew can be behind it there.
 function roadRect(m, road, half) {
   const pts = road.split(' ').map(n => ({ n, x: m.nodes[n][0], y: m.nodes[n][1] }));
   const across = pts[0].y === pts[1].y;
   const box = [Infinity, Infinity, -Infinity, -Infinity];
   for (const { n, x, y } of pts) {
-    const along = n === 'in' || n === 'out' ? 48 : half;
+    const along = n === 'in' || n === 'out' ? (m.depot ? 20 : 48) : half;
     const hx = across ? along : half, hy = across ? half : along;
     box[0] = Math.min(box[0], x - hx); box[1] = Math.min(box[1], y - hy);
     box[2] = Math.max(box[2], x + hx); box[3] = Math.max(box[3], y + hy);
@@ -330,6 +490,7 @@ function waysOn(m, from, node, never = 'in') {
   for (const next of m.links[node]) {
     if (next === from || next === never) continue;
     const o = heading(m, node, next);
+    if (h.dx * o.dx + h.dy * o.dy < 0) continue;   // straight back into the depot it has just left
     const cross = h.dx * o.dy - h.dy * o.dx;      // y points down, so positive is a right turn
     ways[cross > 0 ? 'right' : cross < 0 ? 'left' : 'straight'] = next;
   }
@@ -558,7 +719,7 @@ const FONT = {};
     '!': '010 010 010 000 010', '-': '000 000 111 000 000', '?': '110 001 010 000 010',
     ',': '000 000 000 010 100', '(': '010 100 100 100 010', ')': '010 001 001 001 010',
     '£': '011 010 111 010 111', '<': '001 010 100 010 001', '>': '100 010 001 010 100',
-    '+': '000 010 111 010 000', "'": '010 010 000 000 000', ' ': '000 000 000 000 000',
+    '+': '000 010 111 010 000', '%': '101 001 010 100 101', "'": '010 010 000 000 000', ' ': '000 000 000 000 000',
   };
   for (const k in g) FONT[k] = g[k].split(' ');
 })();
@@ -624,16 +785,58 @@ function drawSprite(ctx, rows, x, y, pal) {
 
 function rect(ctx, x, y, w, h, colour) { ctx.fillStyle = colour; ctx.fillRect(x, y, w, h); }
 
+// ---------------------------------------------------------------- seasons and weather
+// How the scenery being drawn should look: `scenery` sets these from the game. Free play is
+// always a dry summer's day.
+const SEASONS = ['SPRING', 'SUMMER', 'AUTUMN', 'WINTER'];
+let look = 'SUMMER', wet = false;
+const roomy = m => (m.w * m.h) / (W * MAP_H);       // how many screens a map fills
+
+const CLASSIC_LOOKS = {
+  SPRING: { shadow: '#3a7a2c', grass: '#5cb043', dark: '#459433', light: '#ffe15a', tree: ['#a34f74', '#e58bb0', '#ffc6da'] },
+  SUMMER: { shadow: C.shadow, grass: C.grass, dark: C.grassDark, light: C.grassLight, tree: [C.treeDark, C.tree, C.treeLight] },
+  AUTUMN: { shadow: '#5f6428', grass: '#8d9440', dark: '#747a31', light: '#d9822b', tree: ['#7a3d14', '#c4622a', '#e8a33a'] },
+  WINTER: { shadow: '#a9bcc8', grass: '#dfe9ee', dark: '#c3d3dc', light: '#ffffff', tree: ['#4a6b5c', '#a9c2bd', '#ffffff'] },
+};
+
+// Where the puddles lie on a wet day: on the tarmac, clear of any bridge.
+function puddles(m) {
+  const r = rng(m.seed + 99), spots = [];
+  for (let i = 0; i < 9000 && spots.length < 12 * roomy(m); i++) {
+    const x = Math.round(r() * m.w), y = Math.round(r() * m.h), size = 3 + Math.floor(r() * 4);
+    if (m.roadRects.some(b => x > b[0] + size + 1 && x < b[2] - size - 1 && y > b[1] + 4 && y < b[3] - 4)
+      && !m.bridges.some(b => Math.abs(x - b.x) < 30 && Math.abs(y - b.y) < 30)
+      && !spots.some(p => Math.hypot(p.x - x, p.y - y) < 30)) spots.push({ x, y, size });
+  }
+  return spots;
+}
+
 // ---------------------------------------------------------------- classic skin
+function classicDepot(g, { yard: [x, y, w, h], shed: [sx, sy, sw, sh], pit: [px, py, pw, ph] }) {
+  rect(g, x, y, w, h, '#5a5d63'); rect(g, x + 1, y + 1, w - 2, h - 2, '#85898f');
+  for (let i = x + 9; i < x + w - 1; i += 9) rect(g, i, y + 1, 1, h - 2, '#797d83');
+  for (let i = y + 9; i < y + h - 1; i += 9) rect(g, x + 1, i, w - 2, 1, '#797d83');
+  rect(g, px, py, pw, ph, C.yellow); rect(g, px + 1, py + 1, pw - 2, ph - 2, '#2b2520');
+  const r = rng(px), junk = ['#6b4a2f', '#4b5563', '#8a8f98', '#2fa84a', '#c0392b', '#e0c040', '#eeeeee'];
+  for (let i = 0; i < pw * ph / 7; i++) rect(g, px + 2 + Math.floor(r() * (pw - 5)), py + 2 + Math.floor(r() * (ph - 5)), 2, 2, junk[Math.floor(r() * junk.length)]);
+  rect(g, sx + 2, sy + 2, sw, sh, '#50545a');
+  rect(g, sx, sy, sw, sh, '#1d5e20'); rect(g, sx + 1, sy + 1, sw - 2, sh - 2, look === 'WINTER' ? '#eef4f8' : '#3a9d3a');
+  for (let i = sy + 4; i < sy + sh - 1; i += 4) rect(g, sx + 1, i, sw - 2, 1, look === 'WINTER' ? '#cfdbe3' : '#2f8a2f');
+  const mid = sy + Math.floor(sh / 2);
+  rect(g, sx + 1, mid - 5, sw - 2, 9, C.black);
+  bitmapText(g, 'DEPOT', sx + Math.floor((sw - 19) / 2), mid - 3, C.white, 1);
+}
+
 function classicGround(m) {
   const cv = document.createElement('canvas');
-  cv.width = W; cv.height = MAP_H;
+  cv.width = m.w; cv.height = m.h;
   const g = cv.getContext('2d');
   const r = rng(42);
 
-  rect(g, 0, 0, W, MAP_H, C.grass);
-  for (let i = 0; i < 700; i++)
-    rect(g, Math.floor(r() * W), Math.floor(r() * MAP_H), 1, 1, r() < 0.6 ? C.grassDark : C.grassLight);
+  const { grass, dark, light } = CLASSIC_LOOKS[look];
+  rect(g, 0, 0, m.w, m.h, grass);
+  for (let i = 0; i < 700 * roomy(m); i++)
+    rect(g, Math.floor(r() * m.w), Math.floor(r() * m.h), 1, 1, r() < 0.6 ? dark : light);
 
   // pavements with a paving grid, then kerbs, then roads
   const fill = ([x0, y0, x1, y1], grow, colour) =>
@@ -675,9 +878,14 @@ function classicGround(m) {
     }
   }
 
+  if (m.depot) classicDepot(g, m.depot);
+  if (wet) for (const { x, y, size } of puddles(m)) {
+    rect(g, x - size, y - 1, 2 * size, 3, '#6f8fae'); rect(g, x - size + 1, y - 2, 2 * size - 2, 5, '#6f8fae'); rect(g, x - size + 2, y - 1, 3, 1, '#b5cde0');
+  }
   for (const [x, y, w, h] of m.ponds) {
-    rect(g, x - 1, y - 1, w + 2, h + 2, C.treeDark);
-    rect(g, x, y, w, h, C.water);
+    const ice = look === 'WINTER';
+    rect(g, x - 1, y - 1, w + 2, h + 2, ice ? '#8fb0c2' : C.treeDark);
+    rect(g, x, y, w, h, ice ? '#bcdcec' : C.water);
     rect(g, x + 4, y + 4, 8, 1, C.waterLight); rect(g, x + 18, y + 12, 10, 1, C.waterLight);
   }
   for (const [x, y] of m.trees) drawTree(g, x, y);
@@ -687,7 +895,7 @@ function classicGround(m) {
 // The bridges' decks, drawn over whatever is passing underneath.
 function classicDecks(m) {
   const cv = document.createElement('canvas');
-  cv.width = W; cv.height = MAP_H;
+  cv.width = m.w; cv.height = m.h;
   const g = cv.getContext('2d');
   for (const { x, y, across, band, road } of m.bridges) {
     // u runs along the bridge and v across it, from its middle
@@ -717,8 +925,8 @@ function classicBuildings(g, m, shops) {
     const down = face === 'down', up = face === 'up', cx = x + Math.floor(w / 2), cy = y + Math.floor(h / 2);
     const gap = m.garden[face];                          // paved as far as the street
     rect(g, x - (face === 'left' ? gap : 0), y - (up ? gap : 0), w + (up || down ? 0 : gap), h + (up || down ? gap : 0), C.pave);
-    rect(g, x + 2, y + 2, w, h, C.shadow);
-    rect(g, x, y, w, h, '#4d4f57'); rect(g, x + 1, y + 1, w - 2, h - 2, '#8f939d');
+    rect(g, x + 2, y + 2, w, h, CLASSIC_LOOKS[look].shadow);
+    rect(g, x, y, w, h, '#4d4f57'); rect(g, x + 1, y + 1, w - 2, h - 2, look === 'WINTER' ? '#f6fafc' : '#8f939d');
     for (let i = 0; i < (up || down ? w : h); i++) {     // striped awning
       const c = Math.floor(i / 2) % 2 ? C.white : '#d32f2f';
       if (up || down) rect(g, x + i, down ? y + h - 1 : y - 2, 1, 3, c);
@@ -736,7 +944,7 @@ function giveWayMarks(m) {
   for (const node in m.nodes) {
     if (!isJunction(m, node)) continue;
     for (const from of m.links[node]) {
-      if (from === 'in' || from === 'out' || waysOn(m, from, node).straight) continue;
+      if ((from === 'in' && !m.depot) || from === 'out' || waysOn(m, from, node).straight) continue;
       const h = heading(m, from, node), [x, y] = m.nodes[node], back = m.roadHalf + 2;
       for (let i = 1; i < m.roadHalf; i += 3) {
         const side = i + 1;      // to the driver's left, which is (dy, -dx)
@@ -769,14 +977,15 @@ function signalPosts(m) {
 }
 
 function drawTree(g, x, y) {
-  rect(g, x - 3, y - 2, 8, 8, C.shadow);
-  rect(g, x - 4, y - 3, 8, 6, C.treeDark); rect(g, x - 3, y - 4, 6, 8, C.treeDark);
-  rect(g, x - 3, y - 3, 6, 6, C.tree);
-  rect(g, x - 2, y - 2, 2, 2, C.treeLight);
+  rect(g, x - 3, y - 2, 8, 8, CLASSIC_LOOKS[look].shadow);
+  const [dark, mid, light] = CLASSIC_LOOKS[look === 'SPRING' && (x + y) % 3 ? 'SUMMER' : look].tree;     // some of them in blossom
+  rect(g, x - 4, y - 3, 8, 6, dark); rect(g, x - 3, y - 4, 6, 8, dark);
+  rect(g, x - 3, y - 3, 6, 6, mid);
+  rect(g, x - 2, y - 2, 2, 2, light);
 }
 
 function drawHouse(g, h) {
-  const { x, y, w, h: hh, face, roof, garden } = h;
+  const { x, y, w, h: hh, face, garden } = h, roof = look === 'WINTER' ? { ...h.roof, light: '#f6fafc', mid: '#d3dfe7' } : h.roof;
   const cx = x + Math.floor(w / 2), cy = y + Math.floor(hh / 2);
   // garden path from the front door to the pavement
   const pw = 4;
@@ -785,7 +994,7 @@ function drawHouse(g, h) {
   if (face === 'down') rect(g, cx - pw / 2, y + hh, pw, garden, C.path);
   if (face === 'up') rect(g, cx - pw / 2, y - garden, pw, garden, C.path);
 
-  rect(g, x + 2, y + 2, w, hh, C.shadow);
+  rect(g, x + 2, y + 2, w, hh, CLASSIC_LOOKS[look].shadow);
   rect(g, x, y, w, hh, roof.dark);
   rect(g, x + 1, y + 1, w - 2, hh - 2, roof.light);
   if (w >= hh) {               // ridge runs left-right, far side in shade
@@ -894,6 +1103,15 @@ const classic = {
     rect(ctx, x + 1, y + 1, w - 2, h - 2, C.black);
     rect(ctx, x + 2, y + 2, w - 4, h - 4, '#1b1b2a');
   },
+  drop(x, y) { x = Math.round(x); y = Math.round(y); rect(ctx, x, y, 1, 3, '#a9c7e8'); rect(ctx, x - 1, y + 3, 1, 3, '#a9c7e8'); },
+  flake(x, y, size) { rect(ctx, Math.round(x), Math.round(y), size > 1 ? 2 : 1, size > 1 ? 2 : 1, C.white); },
+  bird(x, y, face, flap) {
+    x = Math.round(x); y = Math.round(y);
+    rect(ctx, x + 6, y + 14, 5, 1, 'rgba(0,0,0,0.3)');
+    rect(ctx, x - 2, y, 5, 2, '#263238'); rect(ctx, x + (face > 0 ? 3 : -3), y, 1, 1, C.orange);
+    for (const side of [-1, 1]) rect(ctx, x + (side < 0 ? -5 : 2), y + (flap > 0 ? -2 : 1), 4, 1, '#455a64');
+  },
+  junk(x, y, i) { rect(ctx, Math.round(x) - 1, Math.round(y) - 1, 3, 3, ['#6b4a2f', '#4b5563', '#eeeeee', '#2fa84a', '#c0392b', '#e0c040'][i % 6]); },
   plate: (x, y, w, h, colour) => rect(ctx, Math.round(x), Math.round(y), Math.round(w), Math.round(h), colour),
   textWidth: bitmapWidth,
   text: bitmapText,
@@ -942,9 +1160,9 @@ const modern = (() => {
     draw();
     g.restore();
   }
-  function layer(draw) {
+  function layer(m, draw) {
     const cv = document.createElement('canvas');
-    cv.width = W * res; cv.height = MAP_H * res;
+    cv.width = Math.round(m.w * res); cv.height = Math.round(m.h * res);
     const g = cv.getContext('2d');
     g.scale(res, res);
     draw(g);
@@ -1000,26 +1218,26 @@ const modern = (() => {
   }
 
   function pavementLayer(m) {
-    return layer(g => {
+    return layer(m, g => {
       const r = rng(5);
       fillStreets(g, m, m.bandRects, 0, 14, 5, '#a9a59d');
       fillBulbs(g, m, o => o.band, m.bandHalf, 0, 6, '#a9a59d');
       fillStreets(g, m, m.bandRects, -0.5, 14, 5, '#cbc7be');
       fillBulbs(g, m, o => o.band, m.bandHalf, -0.5, 6, '#cbc7be');
       g.globalCompositeOperation = 'source-atop';
-      for (let y = 0; y < MAP_H; y += 4) for (let x = 0; x < W; x += 4) {
+      for (let y = 0; y < m.h; y += 4) for (let x = 0; x < m.w; x += 4) {
         const v = r();
         g.fillStyle = v < 0.5 ? `rgba(80,70,60,${v * 0.16})` : `rgba(255,255,255,${(v - 0.5) * 0.3})`;
         g.fillRect(x, y, 4, 4);
       }
       g.fillStyle = 'rgba(95,88,78,0.28)';
-      for (let x = 0; x < W; x += 4) g.fillRect(x, 0, 0.25, MAP_H);
-      for (let y = 0; y < MAP_H; y += 4) g.fillRect(0, y, W, 0.25);
+      for (let x = 0; x < m.w; x += 4) g.fillRect(x, 0, 0.25, m.h);
+      for (let y = 0; y < m.h; y += 4) g.fillRect(0, y, m.w, 0.25);
     });
   }
 
   function roadLayer(m) {
-    return layer(g => {
+    return layer(m, g => {
       const r = rng(9);
       fillStreets(g, m, m.roadRects, 1, 8, 7, '#e4e1d9');         // kerb stones
       fillBulbs(g, m, o => o.road, m.roadHalf, 1, 12, '#e4e1d9');
@@ -1030,14 +1248,14 @@ const modern = (() => {
       g.globalCompositeOperation = 'source-atop';
       const inner = (x, y) => m.roadRects.some(b => x > b[0] + 2 && x < b[2] - 2 && y > b[1] + 2 && y < b[3] - 2)
         || m.bulbs.some(o => Math.hypot(x - o.x, y - o.y) < o.road - 2);
-      for (let i = 0; i < 9000; i++) {
-        const x = r() * W, y = r() * MAP_H, v = r();
+      for (let i = 0; i < 9000 * roomy(m); i++) {
+        const x = r() * m.w, y = r() * m.h, v = r();
         if (!inner(x, y)) continue;
         g.fillStyle = v < 0.5 ? 'rgba(20,22,26,0.22)' : 'rgba(255,255,255,0.10)';
         g.fillRect(x, y, 0.45, 0.45);
       }
-      for (let i = 0; i < 60; i++) {                           // repairs and drain covers
-        const x = r() * W, y = r() * MAP_H, w = 4 + r() * 7, h = 3 + r() * 4, v = r();
+      for (let i = 0; i < 60 * roomy(m); i++) {                // repairs and drain covers
+        const x = r() * m.w, y = r() * m.h, w = 4 + r() * 7, h = 3 + r() * 4, v = r();
         if (!inner(x, y) || !inner(x + w, y + h)) continue;
         if (v < 0.6) box(g, x, y, w, h, 0.8, 'rgba(30,32,38,0.25)');
         else {
@@ -1067,29 +1285,77 @@ const modern = (() => {
   }
 
   // ---- scenery
-  function drawGrass(g) {
-    const r = rng(42);
-    g.fillStyle = lin(g, 0, 0, W, MAP_H, '#7dbb58', '#62a549');
-    g.fillRect(0, 0, W, MAP_H);
-    for (let i = 0; i < 90; i++) {
-      const x = r() * W, y = r() * MAP_H, s = 10 + r() * 22;
-      disc(g, x, y, s, r() < 0.5 ? rad(g, x, y, s, 'rgba(38,96,40,0.20)', 'rgba(38,96,40,0)')
-                                 : rad(g, x, y, s, 'rgba(190,225,110,0.20)', 'rgba(190,225,110,0)'));
+  // Colours for each season: the grass, its blades, what is dotted about on it, and the trees.
+  const LOOKS = {
+    SPRING: { grass: ['#8fcf66', '#70b652'], blades: ['rgba(36,100,38,0.36)', 'rgba(225,250,150,0.5)'], dots: ['#ffe15a', '#ffffff', '#ffb3d1'], many: 3,
+              trees: ['#7dbb4e', '#ef9fc0', '#f4c9da', '#8fc65c'] },
+    SUMMER: { grass: ['#7dbb58', '#62a549'], blades: ['rgba(36,92,38,0.38)', 'rgba(205,235,130,0.45)'], dots: ['#ffffff', '#ffe15a'], many: 1,
+              trees: ['#3f8a3c', '#2f7350', '#7a9a3a', '#e08fae'] },
+    AUTUMN: { grass: ['#a8ad5a', '#8c9448'], blades: ['rgba(90,80,30,0.36)', 'rgba(230,205,120,0.45)'], dots: ['#d9742b', '#c4512d', '#e3ad35'], many: 5,
+              trees: ['#d3782b', '#bb4a2c', '#dba733', '#93703a'] },
+    WINTER: { grass: ['#f1f6f9', '#dbe6ec'], blades: ['rgba(110,140,130,0.35)', 'rgba(255,255,255,0.8)'], dots: ['#ffffff'], many: 2,
+              trees: ['#3a6e58', '#31604f', '#467a62', '#2f5b4b'] },
+  };
+  const SNOW = '#edf3f8';
+
+  function drawGrass(g, m) {
+    const r = rng(42), { grass, blades, dots, many } = LOOKS[look], area = roomy(m);
+    g.fillStyle = lin(g, 0, 0, m.w, m.h, ...grass);
+    g.fillRect(0, 0, m.w, m.h);
+    const [low, high] = look === 'WINTER' ? ['120,150,170', '255,255,255'] : ['38,96,40', '190,225,110'];
+    for (let i = 0; i < 90 * area; i++) {
+      const x = r() * m.w, y = r() * m.h, s = 10 + r() * 22;
+      const c = r() < 0.5 ? low : high;
+      disc(g, x, y, s, rad(g, x, y, s, `rgba(${c},0.20)`, `rgba(${c},0)`));
     }
     g.lineWidth = 0.3; g.lineCap = 'round';
-    for (let i = 0; i < 3200; i++) {
-      const x = r() * W, y = r() * MAP_H;
-      g.strokeStyle = r() < 0.6 ? 'rgba(36,92,38,0.38)' : 'rgba(205,235,130,0.45)';
+    for (let i = 0; i < 3200 * area; i++) {
+      const x = r() * m.w, y = r() * m.h;
+      g.strokeStyle = r() < 0.6 ? blades[0] : blades[1];
       g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 0.9, y - 0.8 - r() * 0.8); g.stroke();
     }
-    for (let i = 0; i < 130; i++) disc(g, r() * W, r() * MAP_H, 0.4, r() < 0.6 ? '#ffffff' : '#ffe15a');
+    for (let i = 0; i < 130 * many * area; i++) disc(g, r() * m.w, r() * m.h, look === 'AUTUMN' ? 0.6 : 0.4, dots[look === 'SUMMER' ? (r() < 0.6 ? 0 : 1) : Math.floor(r() * dots.length)]);
+  }
+
+  function drawPuddles(g, m) {
+    for (const { x, y, size } of puddles(m)) {
+      oval(g, x, y, size + 0.5, 3.1, 'rgba(25,32,42,0.45)');
+      oval(g, x + size * 0.6, y + 1, size * 0.7, 2, 'rgba(25,32,42,0.45)');
+      oval(g, x, y, size, 2.6, lin(g, x, y - 2.6, x, y + 2.6, '#a9c4dc', '#6d8dab'));
+      oval(g, x + size * 0.6, y + 1, size * 0.6, 1.6, '#7f9fbb');
+      oval(g, x - size * 0.3, y - 1, size * 0.4, 0.4, 'rgba(255,255,255,0.7)');
+    }
+  }
+
+  // ---- the depot: a concrete yard with a fence, a shed and the tip
+  function drawDepot(g, { yard: [x, y, w, h], shed: [sx, sy, sw, sh], pit: [px, py, pw, ph] }) {
+    box(g, x, y, w, h, 2, '#5f646b');
+    box(g, x + 0.8, y + 0.8, w - 1.6, h - 1.6, 1.4, lin(g, x, y, x + w, y + h, '#a5a9ad', '#8d9196'));
+    g.fillStyle = 'rgba(40,44,50,0.25)';
+    for (let i = x + 9; i < x + w - 1; i += 9) g.fillRect(i, y + 1, 0.3, h - 2);
+    for (let i = y + 9; i < y + h - 1; i += 9) g.fillRect(x + 1, i, w - 2, 0.3);
+    const r = rng(px + py), junk = ['#6b4a2f', '#4b5563', '#9aa1a9', '#2fa84a', '#c0392b', '#e0c040', '#f0f0ec', '#1f2327'];
+    box(g, px, py, pw, ph, 1, '#2a2622');
+    for (let i = 0; i < pw * ph / 3; i++) {
+      const a = r() * 6.3, d = Math.sqrt(r());
+      disc(g, px + pw / 2 + Math.cos(a) * d * (pw / 2 - 1.8), py + ph / 2 + Math.sin(a) * d * (ph / 2 - 1.8), 0.7 + r() * 0.9, junk[Math.floor(r() * junk.length)]);
+    }
+    for (let i = 0; i < pw; i += 2) for (const v of [py - 0.8, py + ph - 0.4]) box(g, px + i, v, Math.min(2, pw - i), 1.2, 0, i % 4 ? '#1d1f22' : '#f4c430');
+    for (let i = 0; i < ph; i += 2) for (const u of [px - 0.8, px + pw - 0.4]) box(g, u, py + i, 1.2, Math.min(2, ph - i), 0, i % 4 ? '#1d1f22' : '#f4c430');
+    const roof = look === 'WINTER' ? SNOW : '#4a9a58';
+    shadowed(g, 1.8, () => box(g, sx, sy, sw, sh, 0.8, '#22522c'));
+    box(g, sx + 0.7, sy + 0.7, sw - 1.4, sh - 1.4, 0.4, lin(g, sx, 0, sx + sw, 0, tint(roof, 0.12), tint(roof, -0.12)));
+    for (let i = sy + 3; i < sy + sh - 1; i += 2.4) box(g, sx + 0.7, i, sw - 1.4, 0.35, 0, 'rgba(15,45,25,0.25)');
+    const cy = sy + sh / 2;
+    box(g, sx + 1, cy - 4.5, sw - 2, 9, 1, '#17324a');
+    drawText(g, 'DEPOT', sx + sw / 2 - textWidth('DEPOT') / 2, cy - 2.5, '#ffffff');
   }
 
   function drawPond(g, [x, y, w, h]) {
     const rr = Math.min(w, h) * 0.45, r = rng(x * 31 + y);
-    box(g, x - 2.2, y - 2.2, w + 4.4, h + 4.4, rr + 2, '#4f8a3c');
+    box(g, x - 2.2, y - 2.2, w + 4.4, h + 4.4, rr + 2, look === 'WINTER' ? '#c4d5de' : '#4f8a3c');
     box(g, x - 1.2, y - 1.2, w + 2.4, h + 2.4, rr + 1, '#d8c795');
-    box(g, x, y, w, h, rr, lin(g, x, y, x + w, y + h, '#2f7fae', '#4fb0d3', '#7fd0e2'));
+    box(g, x, y, w, h, rr, look === 'WINTER' ? lin(g, x, y, x + w, y + h, '#b9d6e4', '#e2f0f6', '#cfe4ee') : lin(g, x, y, x + w, y + h, '#2f7fae', '#4fb0d3', '#7fd0e2'));
     g.save();
     g.beginPath(); g.roundRect(x, y, w, h, rr); g.clip();
     g.strokeStyle = 'rgba(10,50,80,0.35)'; g.lineWidth = 1.6;
@@ -1100,7 +1366,7 @@ const modern = (() => {
       g.beginPath(); g.ellipse(cx, cy, 2.5 + r() * 3, 0.8, 0, Math.PI * 1.1, Math.PI * 1.9); g.stroke();
     }
     g.restore();
-    for (let i = 0; i < 4; i++) {
+    if (look !== 'WINTER') for (let i = 0; i < 4; i++) {        // water lilies
       const a = 0.4 + i * 1.7, cx = x + w / 2 + Math.cos(a) * w * 0.34, cy = y + h / 2 + Math.sin(a) * h * 0.3;
       oval(g, cx, cy, 1.5, 1.1, '#3f8f45'); oval(g, cx - 0.2, cy - 0.2, 1, 0.7, '#62b357');
       if (i % 2) disc(g, cx, cy - 0.2, 0.5, '#ffb3cf');
@@ -1109,7 +1375,20 @@ const modern = (() => {
 
   function drawTree(g, x, y) {
     const r = rng(x * 131 + y * 17), kind = r(), size = 4.2 + r() * 1.3;
-    const base = kind < 0.6 ? '#3f8a3c' : kind < 0.8 ? '#2f7350' : kind < 0.92 ? '#7a9a3a' : '#e08fae';
+    const base = LOOKS[look].trees[kind < 0.6 ? 0 : kind < 0.8 ? 1 : kind < 0.92 ? 2 : 3];
+    if (look === 'WINTER' && kind < 0.6) {                    // bare branches
+      oval(g, x + 1.2, y + 1.2, size * 0.8, size * 0.7, 'rgba(12,28,40,0.16)');
+      g.lineCap = 'round';
+      for (let i = 0; i < 9; i++) {
+        const a = i * 0.7 + r() * 0.4, d = size * (0.75 + r() * 0.35), bx = x + Math.cos(a) * d, by = y + Math.sin(a) * d;
+        g.strokeStyle = '#6b5547'; g.lineWidth = 0.7;
+        g.beginPath(); g.moveTo(x, y); g.lineTo(bx, by); g.stroke();
+        g.strokeStyle = '#ffffff'; g.lineWidth = 0.35;
+        g.beginPath(); g.moveTo(x, y - 0.3); g.lineTo(bx, by - 0.3); g.stroke();
+      }
+      disc(g, x, y, 1, '#5a4639');
+      return;
+    }
     shadowed(g, 1.5, () => disc(g, x, y, size, tint(base, -0.35)));
     const n = 7, turn = r() * 6;
     for (let i = 0; i < n; i++) {
@@ -1122,6 +1401,7 @@ const modern = (() => {
       const a = r() * 6.3, d = r() * size * 0.75;
       disc(g, x + Math.cos(a) * d - 0.4, y + Math.sin(a) * d - 0.4, 0.45 + r() * 0.4, tint(base, r() < 0.65 ? 0.38 : -0.2));
     }
+    if (look === 'WINTER') for (let i = 0; i < 5; i++) disc(g, x - 0.8 + Math.cos(i * 1.3) * size * 0.45, y - 1 + Math.sin(i * 1.3) * size * 0.4, size * 0.28, '#ffffff');
   }
 
   // ---- houses
@@ -1135,7 +1415,8 @@ const modern = (() => {
     const width = (sideways ? h.h : h.w) - r() * 2.5, plot = sideways ? h.w : h.h;
     const front = plot / 2, back = -plot / 2 + r() * 2.5, half = width / 2;
     const style = pick(['hip', 'hip', 'gable', 'gable', 'cross', 'wing', 'wing', 'flat']);
-    const colour = style === 'flat' ? pick(['#d9d5ca', '#b9bec2', '#c9b9a2']) : tintBase(pick(ROOF_COLOURS), r);
+    const bare = style === 'flat' ? pick(['#d9d5ca', '#b9bec2', '#c9b9a2']) : tintBase(pick(ROOF_COLOURS), r);
+    const snowy = look === 'WINTER', colour = snowy ? SNOW : bare, edge = snowy ? 0.9 : 0.3;      // the roof shows round the edge of the snow
     const side = r() < 0.5 ? -1 : 1;
 
     g.save();
@@ -1160,7 +1441,7 @@ const modern = (() => {
       g.fill();
       g.clip();
       for (let t = lo + 1.3; t < hi; t += 1.3) {               // rows of tiles
-        g.strokeStyle = 'rgba(30,15,10,0.22)'; g.lineWidth = 0.28;
+        g.strokeStyle = snowy ? 'rgba(90,120,150,0.12)' : 'rgba(30,15,10,0.22)'; g.lineWidth = 0.28;
         g.beginPath(); g.moveTo(nx * t - ny * 40, ny * t + nx * 40); g.lineTo(nx * t + ny * 40, ny * t - nx * 40); g.stroke();
       }
       g.restore();
@@ -1171,9 +1452,9 @@ const modern = (() => {
     };
     // roof outline with a shadow and soft corners; `draw` fills in the slopes
     const roof = (x0, y0, x1, y1, draw) => {
-      shadowed(g, 1.5, () => box(g, x0, y0, x1 - x0, y1 - y0, 1.6, tint(colour, -0.5)));
+      shadowed(g, 1.5, () => box(g, x0, y0, x1 - x0, y1 - y0, 1.6, tint(bare, snowy ? -0.15 : -0.5)));
       g.save();
-      g.beginPath(); g.roundRect(x0 + 0.3, y0 + 0.3, x1 - x0 - 0.6, y1 - y0 - 0.6, 1.4); g.clip();
+      g.beginPath(); g.roundRect(x0 + edge, y0 + edge, x1 - x0 - 2 * edge, y1 - y0 - 2 * edge, 1.4); g.clip();
       draw();
       g.restore();
     };
@@ -1215,7 +1496,7 @@ const modern = (() => {
     } else if (style === 'wing') {
       // main roof along the back with a wing reaching forward on one side, patio on the other
       const eave = back + (front - back) * 0.64, wing = half * 0.46, wx = side * (half - wing);
-      box(g, -side * half - (side < 0 ? half * 1.1 : 0), eave, half * 1.1, front - eave - 0.3, 0.8, '#cfc4ae');
+      box(g, -side * half - (side < 0 ? half * 1.1 : 0), eave, half * 1.1, front - eave - 0.3, 0.8, snowy ? '#e3eaf0' : '#cfc4ae');
       const px = -side * half * 0.62;
       disc(g, px, front - 2, 1.2, '#4f9a48'); disc(g, px - 0.3, front - 2.3, 0.7, '#7cc262');
       alongRoof(-half, back, half, eave);
@@ -1236,8 +1517,8 @@ const modern = (() => {
         box(g, -half + 1.7, back + 1.7, width - 2.9, front - back - 2.9, 0.8, colour);
       });
       const gx = side * half * 0.42, gy = (back + front) / 2;   // roof terrace
-      box(g, gx - 2.8, gy - 3.2, 5.6, 6.4, 0.8, '#6f9d55');
-      for (let i = 0; i < 6; i++) disc(g, gx - 1.8 + (i % 3) * 1.8, gy - 1.5 + Math.floor(i / 3) * 3, 0.8, i % 2 ? '#8fc46c' : '#4f8440');
+      box(g, gx - 2.8, gy - 3.2, 5.6, 6.4, 0.8, snowy ? '#ffffff' : '#6f9d55');
+      if (!snowy) for (let i = 0; i < 6; i++) disc(g, gx - 1.8 + (i % 3) * 1.8, gy - 1.5 + Math.floor(i / 3) * 3, 0.8, i % 2 ? '#8fc46c' : '#4f8440');
       chimney = null;
       panel = [-side * half * 0.42, gy];
     }
@@ -1265,6 +1546,7 @@ const modern = (() => {
     const porch = pick(['#f3efe4', '#3f6e8c', '#8c3f3f', '#4d7a55']);
     shadowed(g, 0.7, () => box(g, -2.4, front - 1.4, 4.8, 2.4, 0.7, tint(porch, -0.2)));
     box(g, -2.1, front - 1.2, 4.2, 1.7, 0.5, porch);
+    if (snowy) box(g, -2, front - 1.2, 4, 1, 0.5, '#ffffff');
 
     const bloom = pick(FLOWERS), hedge = r() < 0.35;
     for (const s of [-1, 1]) {
@@ -1274,7 +1556,7 @@ const modern = (() => {
       } else for (let x = 3.8; x < half - 0.5; x += 1.5 + r()) {
         const bx = s * x, by = front + 1.1 + r() * 0.5;
         disc(g, bx, by, 0.75 + r() * 0.35, '#3f8440');
-        disc(g, bx - 0.2, by - 0.2, 0.5, r() < 0.55 ? bloom : '#6fb35a');
+        disc(g, bx - 0.2, by - 0.2, 0.5, r() < 0.55 && !snowy ? bloom : snowy ? '#ffffff' : '#6fb35a');
       }
     }
     g.restore();
@@ -1298,7 +1580,7 @@ const modern = (() => {
     for (let u = -wide / 2 + 3; u < wide / 2; u += 3) g.fillRect(u, deep / 2, 0.25, garden);
     shadowed(g, 1.6, () => box(g, -wide / 2, -deep / 2, wide, deep, 0.8, '#6d6a66'));
     box(g, -wide / 2 + 0.7, -deep / 2 + 0.7, wide - 1.4, deep - 1.4, 0.5, '#a9a7a2');      // flat roof inside a low wall
-    box(g, -wide / 2 + 1.3, -deep / 2 + 1.3, wide - 2.1, deep - 2.1, 0.4, '#bdbbb5');
+    box(g, -wide / 2 + 1.3, -deep / 2 + 1.3, wide - 2.1, deep - 2.1, 0.4, look === 'WINTER' ? '#f6fafc' : '#bdbbb5');
     for (const u of [-wide / 2 + 4, wide / 2 - 4]) {           // air conditioning
       box(g, u - 1.5, -deep / 2 + 1.6, 3, 2.2, 0.3, '#e6e8ea'); disc(g, u, -deep / 2 + 2.7, 0.8, '#7c858d');
     }
@@ -1316,7 +1598,7 @@ const modern = (() => {
 
   // ---- bridges
   function deckLayer(m) {
-    return layer(g => {
+    return layer(m, g => {
       for (const { x, y, across, band, road } of m.bridges) {
         const half = band + 3;
         g.save();
@@ -1507,11 +1789,13 @@ const modern = (() => {
     snap: v => v,
     ground(m) {
       const pavement = pavementLayer(m), road = roadLayer(m);
-      return layer(g => {
-        drawGrass(g);
-        g.drawImage(pavement, 0, 0, W, MAP_H);
-        g.drawImage(road, 0, 0, W, MAP_H);
+      return layer(m, g => {
+        drawGrass(g, m);
+        g.drawImage(pavement, 0, 0, m.w, m.h);
+        g.drawImage(road, 0, 0, m.w, m.h);
         drawMarkings(g, m);
+        if (m.depot) drawDepot(g, m.depot);
+        if (wet) drawPuddles(g, m);
         for (const p of m.ponds) drawPond(g, p);
       });
     },
@@ -1552,6 +1836,20 @@ const modern = (() => {
       shadowed(ctx, 2, () => box(ctx, x, y, w, h, r, '#f7f4ea'));
       box(ctx, x + 1, y + 1, w - 2, h - 2, r - 1, lin(ctx, 0, y, 0, y + h, '#2f4350', '#1a262f'));
     },
+    drop(x, y) { ctx.strokeStyle = 'rgba(200,222,245,0.6)'; ctx.lineWidth = 0.35; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 1.8, y + 7); ctx.stroke(); },
+    flake(x, y, size) { disc(ctx, x, y, size * 0.55, 'rgba(120,145,170,0.35)'); disc(ctx, x, y, size * 0.45, '#ffffff'); },
+    bird(x, y, face, flap) {
+      oval(ctx, x + 9, y + 16, 4, 1.1, 'rgba(15,25,20,0.2)');
+      ctx.fillStyle = '#39434d';
+      for (const side of [-1, 1]) {                            // wings, seen from above and to one side
+        ctx.beginPath(); ctx.moveTo(x + 1.5 * face, y); ctx.quadraticCurveTo(x, y + side * 2.5 - flap * 2, x - 2.5 * face, y + side * 5 - flap * 3); ctx.lineTo(x - 1.2 * face, y); ctx.fill();
+      }
+      oval(ctx, x, y, 2.7, 1.1, '#2c343c');
+      trace(ctx, [[x - 2 * face, y], [x - 4.4 * face, y - 1], [x - 4.4 * face, y + 1]]); ctx.fillStyle = '#2c343c'; ctx.fill();
+      disc(ctx, x + 2.6 * face, y - 0.2, 0.95, '#2c343c');
+      trace(ctx, [[x + 3.3 * face, y - 0.5], [x + 4.6 * face, y], [x + 3.3 * face, y + 0.4]]); ctx.fillStyle = '#f39a1f'; ctx.fill();
+    },
+    junk(x, y, i) { disc(ctx, x + 0.4, y + 0.4, 1.7, 'rgba(15,20,25,0.35)'); disc(ctx, x, y, 1.6, ['#23272c', '#4b5563', '#e9ecef', '#2fa84a', '#c0392b', '#ffd95a', '#6b4a2f'][i % 7]); },
     plate: (x, y, w, h, colour) => box(ctx, x, y, w, h, Math.min(3, h / 2), colour),
     // Same width as the bitmap font at most, so every layout works in both skins.
     textWidth(str, scale) {
@@ -1596,7 +1894,13 @@ const FREE_WORKER = { name: '', speed: WORKER_SPEED, range: Infinity, tip: EMPTY
 function binLayout(map, seed) {
   const usual = map.houses.filter(h => h.hasBin), count = usual.length;
   let shops, sizes, houses;
-  if (seed === null) {
+  if (map.shops) {                           // campaign maps always have the same shops
+    const r = rng(seed === null ? map.seed : seed), all = map.houses.filter(h => !map.shops.includes(h));
+    shops = map.shops;
+    sizes = shops.map(() => (r() < TWO_BINS ? 2 : 1));
+    for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
+    houses = all;
+  } else if (seed === null) {
     houses = [...usual];
     shops = houses.splice((count * 3) >> 2, 1);
     sizes = [2];
@@ -1636,25 +1940,30 @@ function bagSpots(spots, seed, total) {
   return spots.flatMap(({ x, y }, i) => PILES[sizes[i] - 1].map(([dx, dy]) => ({ x, y, dx, dy })));
 }
 
-// `team` is a campaign team { lorry, crew } of indexes; without one it is free play.
-function freshState(mode, team = null, binSeed = newBinSeed(), recycling = false) {
-  const map = MAPS[mapIndex], { shops, big, small, count } = binLayout(map, binSeed);
+// `team` is a campaign team { lorry, crew } of indexes; without one it is free play. `today` is
+// the campaign's map, season and weather: see campaignDay.
+function freshState(mode, team = null, binSeed = newBinSeed(), recycling = false, today = null) {
+  const { map, season, weather } = today || { map: MAPS[mapIndex], season: 'SUMMER', weather: 'dry' }, slow = WEATHER[weather];
+  const { shops, big, small, count } = binLayout(map, binSeed);
   const bins = [...big, ...(recycling ? bagSpots(small, binSeed, bagCount(count) - big.length) : small)];
   return {
     map,
     route: newRoute(map),
     team,
-    level: null,              // the campaign level being played
-    mode,                     // 'title' | 'hire' | 'play' | 'over' (free play) | 'payslip' (campaign)
+    season, weather,
+    level: null,              // the campaign's terms for the day being played
+    mode,                     // 'title' | 'help' | 'hire' | 'play' | 'over' (free play) | 'payslip' | 'sunday' (campaign)
+    page: 0,                  // of the how to play screens
+    home: null,               // campaign: when the lorry got back to the depot
     t: 0,
     ready: READY_TIME,
     paused: false,            // touch only: see pauseGame
     // indicator: null | 'left' | 'right'; waiting: at a junction with no way chosen, and the `ways`
     // there are; atRed: held by a traffic light; beep: seconds to the next reversing beep
     lorry: { s: 0, stopped: true, indicator: null, waiting: false, ways: {}, atRed: false, reversing: false, beep: 0,
-             speed: team ? LORRIES[team.lorry].speed : LORRY_SPEED },
+             speed: (team ? LORRIES[team.lorry].speed : LORRY_SPEED) * slow.lorry },
     workers: (team ? team.crew.map(i => CREW[i]) : Array(MAX_CREW).fill(FREE_WORKER)).map((c, id) => ({
-      id, name: c.name, speed: c.speed, range: c.range, tip: c.tip, state: 'aboard', x: 0, y: 0, bin: null, bags: [], timer: 0, progress: 0,
+      id, name: c.name, speed: c.speed * slow.crew, range: c.range, tip: c.tip, state: 'aboard', x: 0, y: 0, bin: null, bags: [], timer: 0, progress: 0,
       atDock: false, moving: false, face: 1,
       over: false,                 // on top of a bridge, rather than under it
       helper: null, asked: false,  // with a large bin: who has come to help, and whether the player has been told
@@ -1701,9 +2010,10 @@ function chooseTitle(step) {
 }
 function showCampaignTitle() {
   onCampaign = true;
-  mapIndex = LEVELS[campaign.level].map;
-  G = freshState('title', null, undefined, campaign.recycling);
+  G = freshState('title', null, undefined, isRecycling(), campaignDay());
 }
+// How to play, from the title screen.
+function showHelp() { if (G.mode === 'title') { confirmReset = false; G.mode = 'help'; G.page = 0; } }
 
 // Change the free play map.
 function chooseMap(step) {
@@ -1759,9 +2069,10 @@ const mayTip = w => (w.bin.big ? G.loader === w && !!partner(w) && partner(w).pa
 function nearestBin(id) {
   const d = dockPoint(id);
   let bin = null, dist = Infinity;
-  for (const b of G.bins) {
-    if (!b.full || b.claimedBy) continue;
-    if (Math.hypot(b.x - d.x, b.y - d.y) >= dist) continue;     // can't be nearer; skip the slow part
+  const left = G.bins.filter(b => b.full && !b.claimedBy).map(b => ({ b, near: Math.hypot(b.x - d.x, b.y - d.y) }));
+  left.sort((p, q) => p.near - q.near);
+  for (const { b, near } of left) {
+    if (near >= dist) break;              // the rest can't be nearer; skip the slow part
     const dd = G.map.nav(d, b).dist;      // shortest walk along the streets
     if (dd < dist) { dist = dd; bin = b; }
   }
@@ -1785,7 +2096,7 @@ function chooseBags(w, first) {
 // Send worker `id` for the nearest free bin, if it is within their range. Range only limits
 // how far they set out: they always come back, however far away the lorry has gone.
 function dispatch(id) {
-  if (!G || G.mode !== 'play' || G.paused) return false;
+  if (!G || G.mode !== 'play' || G.paused || G.home !== null) return false;
   const w = G.workers[id];
   if (!w) { flash(`YOU HAVE NO WORKER ${id + 1}`); sfx('err'); return false; }
   if (w.state !== 'aboard') {                 // a penalty for hammering the number keys
@@ -1993,6 +2304,10 @@ function update(dt) {
   if (G.msgT > 0) G.msgT -= dt;
 
   const L = G.lorry;
+  if (G.home !== null) {                    // back at the depot, tipping the load out
+    if (G.t - G.home >= UNLOAD_TIME) endGame();
+    return;
+  }
   if (G.ready > 0) {
     G.ready -= dt;
     L.stopped = true;
@@ -2014,7 +2329,12 @@ function update(dt) {
     if (w.state !== 'aboard') w.timeOut += dt;
   }
 
-  if (G.route.to === 'out' && L.s >= G.route.total) endGame();
+  if (G.route.to === 'out' && L.s >= G.route.total) {
+    if (!G.map.depot) { endGame(); return; }
+    G.home = G.t;
+    L.stopped = true; L.reversing = false; L.indicator = null;
+    sfx('empty');
+  }
 }
 
 function endGame() {
@@ -2030,8 +2350,9 @@ function endGame() {
 }
 
 // ---------------------------------------------------------------- campaign
-// Each level: hire a lorry and crew, play the map, then get a pay slip. All the money and
-// stats are here; `python3 tests/balance.py` plays every possible team to check them.
+// A year is four seasons of two weeks. Every week has the same six maps, Monday to Saturday: each
+// day, hire a lorry and crew, play the map, then get a pay slip. Sunday sums up the week. All the money and
+// stats are here; `python3 tests/balance.py` plays possible teams to check them.
 const LORRIES = [
   { name: 'OLD FAITHFUL', cost: 40, speed: 24 },
   { name: 'CITY HAULER', cost: 44, speed: 34 },
@@ -2041,26 +2362,39 @@ const LORRIES = [
 // tip: seconds to empty a bin.
 const CREW = [
   { name: 'ROOKIE', cost: 8, speed: 14, range: 45, tip: 1.8 },
-  { name: 'STEADY', cost: 12, speed: 18, range: 70, tip: 1.0 },
+  { name: 'STEADY', cost: 15, speed: 18, range: 70, tip: 1.0 },
   { name: 'STRONG', cost: 16, speed: 18, range: 60, tip: 0.3 },
-  { name: 'SPRINTER', cost: 18, speed: 23, range: 70, tip: 1.0 },
-  { name: 'RAMBLER', cost: 18, speed: 18, range: Infinity, tip: 0.9 },
-  { name: 'VETERAN', cost: 28, speed: 23, range: 120, tip: 0.4 },
+  { name: 'SPRINTER', cost: 22, speed: 23, range: 70, tip: 1.0 },
+  { name: 'RAMBLER', cost: 17, speed: 18, range: Infinity, tip: 0.9 },
+  { name: 'VETERAN', cost: 26, speed: 23, range: 120, tip: 0.4 },
 ];
 // shift: seconds before overtime starts. extra: added to the shift on a recycling day, when trips
 // are longer. fine: per missed bin or bag. overtime: per 10s started.
 const LEVELS = [
-  { map: 0, fee: 100, shift: 150, extra: 30, fine: 2, overtime: 5 },
-  { map: 1, fee: 140, shift: 160, extra: 30, fine: 3, overtime: 5 },
-  { map: 2, fee: 175, shift: 130, extra: 30, fine: 3, overtime: 10 },
-  { map: 3, fee: 200, shift: 120, extra: 20, fine: 4, overtime: 20 },
-  { map: 4, fee: 210, shift: 150, extra: 30, fine: 6, overtime: 20 },
+  { map: WEEK_MAPS[0], fee: 155, shift: 270, extra: 60, fine: 3, overtime: 5 },
+  { map: WEEK_MAPS[1], fee: 165, shift: 300, extra: 60, fine: 3, overtime: 5 },
+  { map: WEEK_MAPS[2], fee: 165, shift: 370, extra: 60, fine: 3, overtime: 5 },
+  { map: WEEK_MAPS[3], fee: 180, shift: 440, extra: 70, fine: 3, overtime: 6 },
+  { map: WEEK_MAPS[4], fee: 190, shift: 470, extra: 70, fine: 4, overtime: 6 },
+  { map: WEEK_MAPS[5], fee: 215, shift: 500, extra: 80, fine: 4, overtime: 6 },
 ];
-// The level the campaign has reached, with the shift for the kind of day it is.
+const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+const SEASON_WEEKS = 2, YEAR_WEEKS = SEASONS.length * SEASON_WEEKS;
+const BAD_WEATHER = { AUTUMN: 'rain', WINTER: 'snow' }, BAD_CHANCE = 0.5;
+const MAX_STREAK = 5;      // days in a row before a worker has to have one off
+const MAX_DEBT = 100;      // the most that can be owed at the end of the year
+
+const seasonOf = week => SEASONS[Math.floor(week / SEASON_WEEKS)];
+// The day the campaign has reached. On Sunday, after the last map, it looks like Saturday.
+const dayNo = () => Math.min(campaign.day, LEVELS.length - 1);
+const isRecycling = () => campaign.days[dayNo()];
+const campaignDay = () => ({ map: LEVELS[dayNo()].map, season: seasonOf(campaign.week), weather: campaign.weather[dayNo()] });
+// Its terms, with the shift for the kind of day it is.
 function todaysLevel() {
-  const level = LEVELS[campaign.level];
-  return campaign.recycling ? { ...level, shift: level.shift + level.extra } : level;
+  const level = LEVELS[dayNo()];
+  return isRecycling() ? { ...level, shift: level.shift + level.extra } : level;
 }
+const onLeave = i => campaign.streak[i] >= MAX_STREAK;
 const MAX_CREW = 4;
 const PASS_SHARE = 0.75;   // share of bins that must be emptied for the council to pay
 
@@ -2104,63 +2438,63 @@ function payTip(slip, level, team, route, item = 'BIN') {
   return '';
 }
 
-// Progress is kept in this browser. `team` is the last one hired.
-const SAVE_KEY = 'binboss-campaign';
-// Which levels fall on a recycling day is settled when a campaign starts, and saved, so going back
-// to the title or trying again doesn't change it. One level, picked at random, always does; each
-// of the others may too. `from` is the first level still to be reached, for older saves.
+// Progress is kept in this browser. `day` is 0 to 5, or 6 on Sunday; `week` counts from 0 through the
+// year; `days` and `weather` are this week's; `streak` is how many days in a row each worker has
+// done; `log` has a line for each day of the week so far; `best` is the best balance at the end of a
+// year, or null; `team` is the last one hired.
+const SAVE_KEY = 'binboss-year';
+// Which days are for recycling, and the weather, are settled when a week starts, and saved, so going
+// back to the title doesn't change them. One day, picked at random, always is; each of the others may be.
 const RECYCLING_CHANCE = 1 / 5;
-function recyclingDays(from = 0) {
-  const sure = from + Math.floor(Math.random() * (LEVELS.length - from));
-  return LEVELS.map((_, i) => i >= from && (i === sure || Math.random() < RECYCLING_CHANCE));
+function recyclingDays() {
+  const sure = Math.floor(Math.random() * LEVELS.length);
+  return LEVELS.map((_, i) => i === sure || Math.random() < RECYCLING_CHANCE);
 }
-const noRecycling = () => LEVELS.map(() => false);         // the tests choose for themselves
-function newCampaign(best) {
-  const days = window.BINBOSS_TEST ? noRecycling() : recyclingDays();
-  return { level: 0, savings: 0, best, days, recycling: days[0], team: { lorry: 0, crew: [] } };
+function weekWeather(week) {
+  const bad = BAD_WEATHER[seasonOf(week)];
+  return LEVELS.map(() => (bad && Math.random() < BAD_CHANCE ? bad : 'dry'));
 }
+// A week that hasn't started yet. The tests choose the days and the weather for themselves.
+const newWeek = week => ({
+  week, day: 0, streak: CREW.map(() => 0), log: [],
+  days: window.BINBOSS_TEST ? LEVELS.map(() => false) : recyclingDays(),
+  weather: window.BINBOSS_TEST ? LEVELS.map(() => 'dry') : weekWeather(week),
+});
+const newCampaign = best => ({ year: 1, balance: 0, best, ...newWeek(0), team: { lorry: 0, crew: [] } });
 let campaign = loadCampaign();
 let confirmReset = false;
-
-// Saves from before the days were settled in advance keep the day they were on. If that was a
-// bin day, one of the levels still to come gets the recycling.
-function savedDays(c) {
-  let days = c.days;
-  if (!Array.isArray(days) || days.length !== LEVELS.length || !days.every(d => typeof d === 'boolean')) {
-    const now = c.recycling === true, next = c.level + 1;
-    days = !now && next < LEVELS.length ? recyclingDays(next) : noRecycling();
-    days[c.level] = now;
-  }
-  return { days, recycling: days[c.level] };
-}
+const underWay = () => campaign.year > 1 || campaign.week > 0 || campaign.day > 0;
 
 function loadCampaign() {
   try {
     const c = window.BINBOSS_TEST ? null : JSON.parse(localStorage.getItem(SAVE_KEY));
-    // saves from before the cul-de-sacs level was added in second place
-    if (c && !c.levels && c.level === 2) c.level = 3;
-    const whole = n => Number.isInteger(n) && n >= 0;
-    if (c && whole(c.level) && c.level < LEVELS.length && whole(c.savings) && whole(c.best) &&
-        LORRIES[c.team.lorry] && Array.isArray(c.team.crew) && c.team.crew.length <= MAX_CREW &&
-        c.team.crew.every(i => CREW[i]))
-      return { level: c.level, savings: c.savings, best: c.best, ...savedDays(c), team: { lorry: c.team.lorry, crew: c.team.crew } };
+    if (c && validSave(c)) return c;
   } catch (e) { /* nothing saved, or storage unavailable */ }
-  return newCampaign(0);
+  return newCampaign(null);
+}
+function validSave(c) {
+  const upTo = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
+  const list = (a, length, good) => Array.isArray(a) && a.length === length && a.every(good);
+  return upTo(c.year, 1e6) && upTo(c.week, YEAR_WEEKS - 1) && upTo(c.day, LEVELS.length) && Number.isInteger(c.balance)
+    && (c.best === null || Number.isInteger(c.best))
+    && list(c.days, LEVELS.length, d => typeof d === 'boolean') && list(c.weather, LEVELS.length, w => !!WEATHER[w])
+    && list(c.streak, CREW.length, n => upTo(n, LEVELS.length))
+    && list(c.log, c.day, l => l && ['emptied', 'total', 'time', 'fee', 'hire', 'fines', 'overtime', 'profit'].every(k => Number.isFinite(l[k])))
+    && !!LORRIES[c.team.lorry] && Array.isArray(c.team.crew) && c.team.crew.length <= MAX_CREW && c.team.crew.every(i => CREW[i]);
 }
 function saveCampaign() {
   if (window.BINBOSS_TEST) return;
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ ...campaign, levels: LEVELS.length })); } catch (e) { /* play on without saving */ }
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(campaign)); } catch (e) { /* play on without saving */ }
 }
 
-// The council advances the fee, so a team can cost up to savings + fee.
-const budget = () => campaign.savings + LEVELS[campaign.level].fee;
+// Go on from the title screen or a pay slip: to the next day's hiring, or Sunday.
+function openDay() { if (campaign.day >= LEVELS.length) openSunday(); else openHire(); }
 
 function openHire() {
-  mapIndex = LEVELS[campaign.level].map;
-  G = freshState('hire', null, undefined, campaign.recycling);
+  G = freshState('hire', null, undefined, isRecycling(), campaignDay());
   saveCampaign();            // so that reloading the page doesn't change the kind of day
-  const team = { lorry: campaign.team.lorry, crew: [...campaign.team.crew] };
-  G.hire = { team: hireCost(team) <= budget() ? team : { lorry: 0, crew: [] }, row: 0, note: '' };
+  // suggest the last team, without anybody who is on leave
+  G.hire = { team: { lorry: campaign.team.lorry, crew: campaign.team.crew.filter(i => !onLeave(i)) }, row: 0, note: '' };
 }
 
 // Rows of the hiring screen, top to bottom, with their y positions.
@@ -2183,45 +2517,52 @@ function hireChoose() {
     if (!team.crew.length) return refuse('HIRE AT LEAST ONE WORKER FIRST');
     return startLevel(team);
   }
+  if (row.kind === 'crew' && onLeave(row.i)) return refuse(`${CREW[row.i].name} HAS WORKED ${MAX_STREAK} DAYS AND IS ON LEAVE`);
   const next = { lorry: team.lorry, crew: [...team.crew] };
   if (row.kind === 'lorry') next.lorry = row.i;
   else if (team.crew.includes(row.i)) next.crew = team.crew.filter(i => i !== row.i);
   else if (team.crew.length >= MAX_CREW) return refuse('THE LORRY ONLY SEATS FOUR');
   else next.crew.push(row.i);
-  if (hireCost(next) > budget() && hireCost(next) > hireCost(team)) return refuse('YOU CANNOT AFFORD THAT');
   G.hire.team = next;
   sfx('go');
 }
 
 function startLevel(team) {
   campaign.team = team;
-  mapIndex = LEVELS[campaign.level].map;
-  G = freshState('play', team, undefined, campaign.recycling);
+  G = freshState('play', team, undefined, isRecycling(), campaignDay());
   G.level = todaysLevel();
-  G.levelNo = campaign.level + 1;
 }
 
-// Pay up at the end of a level. Debts are written off, so there is always a way on.
+// Pay up at the end of a day, whether or not it went well, and move on to the next.
 function finishLevel() {
-  const slip = settle(G.level, G.team, G.emptied, G.bins.length, G.t);
+  const slip = settle(G.level, G.team, G.emptied, G.bins.length, G.home === null ? G.t : G.home);
   slip.tip = payTip(slip, G.level, G.team, routeNodes(), items(1));
-  slip.before = campaign.savings;
-  slip.level = campaign.level;
-  slip.after = Math.max(0, slip.before + slip.profit);
-  campaign.savings = slip.after;
+  Object.assign(slip, { year: campaign.year, week: campaign.week, day: campaign.day, before: campaign.balance, after: campaign.balance + slip.profit });
+  campaign.balance = slip.after;
+  const { emptied, total, time, fee, fines, overtime, profit } = slip;
+  campaign.log.push({ emptied, total, time, fee, hire: slip.lorry + slip.crew, fines, overtime, profit });
+  campaign.streak = campaign.streak.map((n, i) => (G.team.crew.includes(i) ? n + 1 : 0));
+  campaign.day++;
   G.slip = slip;
   G.mode = 'payslip';
-  if (slip.passed && slip.level === LEVELS.length - 1) {     // that was the last one
-    slip.last = true;
-    slip.isBest = slip.after > campaign.best;
-    campaign = newCampaign(Math.max(campaign.best, slip.after));
-  } else if (slip.passed) {
-    campaign.level++;
-    campaign.recycling = !!(campaign.days && campaign.days[campaign.level]);
-  }
   saveCampaign();
   savePlaytest(playtestReport(slip));
   sfx('end');
+}
+
+// Sunday: how the week went and, after the last one of the year, whether the bank lets you go on.
+const yearOver = () => campaign.week === YEAR_WEEKS - 1;
+const isBust = () => yearOver() && campaign.balance < -MAX_DEBT;
+function openSunday() {
+  G = freshState('sunday', null, undefined, isRecycling(), campaignDay());
+  saveCampaign();
+}
+function leaveSunday() {
+  const { year, week, balance, best, team } = campaign;
+  if (isBust()) { campaign = newCampaign(best); saveCampaign(); showCampaignTitle(); return; }
+  campaign = yearOver() ? { year: year + 1, balance, best: best === null ? balance : Math.max(best, balance), ...newWeek(0), team }
+    : { year, balance, best, ...newWeek(week + 1), team };
+  openHire();
 }
 
 // The nodes the lorry has passed, starting with `in`.
@@ -2234,15 +2575,15 @@ function playtestReport(slip) {
   const secs = t => Math.round(t * 10) / 10;
   const { passed, emptied, total, fee, lorry, crew, fines, overtime, profit, before, after } = slip;
   return {
-    format: 1,
+    format: 2,
     played: new Date().toISOString(),
-    level: slip.level + 1,
+    year: slip.year, week: slip.week + 1, day: DAYS[slip.day], season: G.season, weather: G.weather,
     map: G.map.name,
     binSeed: G.binSeed,          // which houses had bins, see binSpots
     controls: touch ? 'touch' : 'keys',
     shops: G.shops.length, largeBins: G.bins.filter(b => b.big).length,
     recycling: G.recycling,      // if so, `emptied` and `total` count bags
-    settings: { ...G.level, passShare: PASS_SHARE },
+    settings: { ...G.level, map: undefined, passShare: PASS_SHARE },
     lorry: LORRIES[G.team.lorry],
     crew: G.team.crew.map((i, k) => ({
       ...CREW[i], range: CREW[i].range === Infinity ? 'any' : CREW[i].range,
@@ -2251,7 +2592,7 @@ function playtestReport(slip) {
     result: { passed, emptied, total, seconds: secs(slip.time),
               secondsStopped: secs(G.timeStopped), secondsWaiting: secs(G.timeWaiting),
               secondsReversing: secs(G.timeReversing) },
-    money: { fee, lorry, crew, fines, overtime, profit, savingsBefore: before, savingsAfter: after },
+    money: { fee, lorry, crew, fines, overtime, profit, balanceBefore: before, balanceAfter: after },
     route: routeNodes(),
   };
 }
@@ -2266,7 +2607,7 @@ function savePlaytest(report) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2) + '\n'], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `binboss-${stamp}-level${report.level}.json`;
+  link.download = `binboss-${stamp}-y${report.year}w${report.week}-${report.day.slice(0, 3).toLowerCase()}.json`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
@@ -2320,11 +2661,24 @@ const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 setSkin(modern);
 
+// The part of the map on screen: the lorry in the middle, except near the edges of the map.
+function camera() {
+  const { w, h } = G.map, p = G.route.pointAt(G.lorry.s);
+  const along = (at, view, size) => skin.snap(Math.max(0, Math.min(size - view, at - view / 2)));
+  return { x: along(p.x, W, w), y: along(p.y, MAP_H, h) };
+}
+// Copy what is on screen from a picture of the whole map.
+function drawMapLayer(cv, cam) {
+  const k = cv.width / G.map.w;
+  ctx.drawImage(cv, cam.x * k, cam.y * k, W * k, MAP_H * k, cam.x, cam.y, W, MAP_H);
+}
+
 function render() {
+  const cam = camera();
   ctx.save();
-  ctx.translate(0, HUD_H);
+  ctx.translate(-cam.x, HUD_H - cam.y);
   const { ground, decks } = scenery(), above = lorryOnBridge();
-  ctx.drawImage(ground, 0, 0, W, MAP_H);
+  drawMapLayer(ground, cam);
   for (const { box, across } of stopLines(G.map)) skin.stopLine(box, signal(across, G.t));
   drawBins();
   if (G.recycling) drawBagMarkers();
@@ -2333,43 +2687,107 @@ function render() {
     // whatever is under a bridge is hidden by it, but for the crew's numbers
     const under = G.workers.filter(isUnder);
     drawWorkers(under);
-    ctx.drawImage(decks, 0, 0, W, MAP_H);
+    drawMapLayer(decks, cam);
     for (const w of under) if (w.pause <= 0) skin.badge(w.id, w.x - 1, w.y - 13, false);
   }
   if (above) skin.lorry();
   for (const { x, y, across } of signalPosts(G.map)) skin.signal(x, y, signal(across, G.t));
   drawWorkers(G.workers.filter(w => !isUnder(w)));
+  if (G.home !== null) drawUnloading();
   ctx.restore();
-  if (G.mode === 'hire') skin.hudBar();
+  drawSky();
+  if (G.mode === 'play' && G.map.depot) drawPointers(cam);
+  if (['hire', 'help', 'sunday'].includes(G.mode)) skin.hudBar();
   else drawHud();
   if (G.mode === 'title') drawTitle();
+  if (G.mode === 'help') drawHelp();
+  if (G.mode === 'sunday') drawSunday();
   if (G.mode === 'hire') drawHire();
   if (G.mode === 'over') drawResults();
   if (G.mode === 'payslip') drawPaySlip();
   if (G.paused) drawBanner('PAUSED', C.yellow);
   else if (G.mode === 'play' && G.ready > 0) drawBanner(G.recycling ? 'RECYCLING DAY!' : 'READY!', G.recycling ? C.green : C.yellow);
-  if (G.mode === 'play' && G.msgT > 0) drawMessage(G.msg);
+  if (G.mode === 'play' && G.home !== null) drawMessage('BACK AT THE DEPOT');
+  else if (G.mode === 'play' && G.msgT > 0) drawMessage(G.msg);
   if (touch) syncPads();
 }
 
-// The streets and buildings, drawn once and kept. The ground only depends on the map and the
-// skin; the buildings are drawn over it again whenever the shops move.
+// Back at the depot the load flies out of the lorry into the tip.
+function drawUnloading() {
+  const from = G.route.pointAt(G.lorry.s - LORRY_NOSE), [x, y, w, h] = G.map.depot.pit, r = rng(3), n = Math.min(60, G.emptied);
+  for (let i = 0; i < n; i++) {
+    const tx = x + 3 + r() * (w - 6), ty = y + 3 + r() * (h - 6), f = ((G.t - G.home) - i / n * UNLOAD_TIME * 0.65) / 0.7;
+    if (f <= 0) continue;
+    const at = Math.min(1, f);
+    skin.junk(from.x + (tx - from.x) * at, from.y + (ty - from.y) * at - 56 * at * (1 - at), i);
+  }
+}
+
+// Rain, snow and, in spring, a bird now and then. These follow the screen, not the map.
+const BIRD_EVERY = 19, BIRD_TIME = 6;
+function drawSky() {
+  const t = performance.now() / 1000, wrap = (v, n) => ((v % n) + n) % n;
+  const spots = rng(7);
+  if (G.weather === 'rain') {
+    ctx.fillStyle = 'rgba(25,40,70,0.16)'; ctx.fillRect(0, HUD_H, W, MAP_H);
+    for (let i = 0; i < 110; i++) {
+      const x = spots() * (W + 60), y = spots() * MAP_H, fall = wrap(y + t * (230 + 60 * spots()), MAP_H + 10);
+      skin.drop(wrap(x - fall * 0.25, W), HUD_H + fall - 8);
+    }
+  }
+  if (G.weather === 'snow') { ctx.fillStyle = 'rgba(50,70,105,0.2)'; ctx.fillRect(0, HUD_H, W, MAP_H); }
+  if (G.weather === 'snow') for (let i = 0; i < 130; i++) {
+    const x = spots() * W, y = spots() * MAP_H, size = 1 + spots(), sway = spots() * 6;
+    skin.flake(wrap(x + 7 * Math.sin(t * 0.8 + sway) - t * 6, W), HUD_H + wrap(y + t * (16 + 9 * size), MAP_H), size);
+  }
+  if (G.season === 'SPRING' && G.mode === 'play') {
+    const n = Math.floor(G.t / BIRD_EVERY), at = (G.t - n * BIRD_EVERY) / BIRD_TIME, r = rng(n * 7919 + 5);
+    r();
+    const face = r() < 0.5 ? -1 : 1, y0 = 40 + r() * 150, y1 = 40 + r() * 150;
+    if (at < 1) skin.bird(face > 0 ? -12 + at * (W + 24) : W + 12 - at * (W + 24), y0 + (y1 - y0) * at + 4 * Math.sin(at * 9), face, Math.sin(G.t * 14));
+  }
+}
+
+// On a map bigger than the screen: the way to the depot, and to crew who have been left behind.
+function drawPointers(cam) {
+  const edge = (x, y, m) => ({ x: Math.max(m, Math.min(W - m, x - cam.x)), y: HUD_H + Math.max(m, Math.min(MAP_H - m, y - cam.y)) });
+  const seen = (x, y) => x > cam.x - 4 && x < cam.x + W + 4 && y > cam.y - 4 && y < cam.y + MAP_H + 4;
+  const [x, y, w, h] = G.map.depot.yard, cx = x + w / 2, cy = y + h / 2;
+  if (x + w < cam.x || x > cam.x + W || y + h < cam.y || y > cam.y + MAP_H) {
+    const p = edge(cx, cy, 7), wide = textWidth('DEPOT') + 6, left = Math.max(3, Math.min(W - wide - 3, p.x - wide / 2));
+    skin.plate(left, p.y - 5, wide, 9, '#17324a');
+    drawText(ctx, 'DEPOT', left + 3, p.y - 3, C.yellow);
+  }
+  for (const w of G.workers) if (w.state !== 'aboard' && !seen(w.x, w.y)) { const p = edge(w.x, w.y, 8); skin.badge(w.id, p.x - 1, p.y - 1, false); }
+}
+
+// The streets and buildings, drawn once and kept. The ground only depends on the map, the skin,
+// the season and whether it is wet; the buildings are drawn over it again whenever the shops move.
+// Pictures of the big maps are large, so only one map's are kept, at no more than MAX_PIXELS each.
+const MAX_PIXELS = 8e6;
+let lastBig = null;
 function scenery() {
-  const key = skin.smooth ? `modern${res}` : 'classic', cache = G.map.backgrounds, m = G.map;
+  const m = G.map, full = res, sharp = Math.min(res, Math.sqrt(MAX_PIXELS / (m.w * m.h)));
+  if (m.depot && lastBig !== m) { if (lastBig) lastBig.backgrounds = {}; lastBig = m; }
+  look = G.season; wet = G.weather === 'rain';
+  const key = `${skin.smooth ? `modern${res}` : 'classic'} ${look} ${wet}`, cache = m.backgrounds;
+  const shops = G.shops.map(h => m.houses.indexOf(h)).join();
+  if (cache[key] && cache[key].shops === shops) return cache[key];
+  res = sharp;
   if (!cache[key]) {
-    for (const old in cache) if (old !== 'classic') delete cache[old];      // stale sizes
+    for (const old in cache) if (m.depot || (old.startsWith('modern') && skin.smooth)) delete cache[old];      // stale ones
     cache[key] = { empty: skin.ground(m), decks: m.bridges.length ? skin.decks(m) : null, shops: null };
   }
-  const it = cache[key], shops = G.shops.map(h => m.houses.indexOf(h)).join();
-  if (it.shops !== shops) {
-    it.shops = shops;
-    it.ground = document.createElement('canvas');
-    it.ground.width = it.empty.width; it.ground.height = it.empty.height;
-    const g = it.ground.getContext('2d');
-    g.drawImage(it.empty, 0, 0);
-    g.scale(res, res);
-    skin.buildings(g, m, G.shops);
-  }
+  const it = cache[key];
+  it.shops = shops;
+  it.ground = document.createElement('canvas');
+  it.ground.width = it.empty.width; it.ground.height = it.empty.height;
+  const g = it.ground.getContext('2d');
+  g.drawImage(it.empty, 0, 0);
+  g.scale(res, res);
+  skin.buildings(g, m, G.shops);
+  if (m.shops) it.empty = null;            // these shops never move
+  res = full;
   return it;
 }
 
@@ -2454,10 +2872,11 @@ function drawHud() {
   const total = G.bins.length;
   drawText(ctx, `${items()} ${String(G.emptied).padStart(2, '0')}/${total}`, 4, 2, C.white);
   if (G.level) {
-    const left = G.level.shift - G.t;
+    const now = G.home === null ? G.t : G.home, left = G.level.shift - now;
     if (left > 0) drawText(ctx, `SHIFT ${clock(Math.ceil(left))}`, 64, 2, left < 20 ? C.orange : C.white);
-    else drawText(ctx, `OVERTIME ${pounds(overtimeCost(G.level, G.t))}`, 64, 2, C.red);
-    drawText(ctx, `LEVEL ${G.levelNo}   SAVINGS ${pounds(G.slip ? G.slip.after : campaign.savings)}`, 134, 2, C.grey);
+    else drawText(ctx, `OVERTIME ${pounds(overtimeCost(G.level, now))}`, 64, 2, C.red);
+    const money = G.slip ? G.slip.after : campaign.balance;
+    drawText(ctx, `${DAYS[G.slip ? G.slip.day : campaign.day].slice(0, 3)}, ${G.season}   BANK ${pounds(money)}`, 134, 2, money < 0 ? C.orange : C.grey);
   } else {
     drawText(ctx, `TIME ${clock(G.t)}`, 64, 2, C.white);
     drawText(ctx, `BEST ${String(G.map[bestKey()] || 0).padStart(2, '0')}`, 124, 2, C.grey);
@@ -2507,23 +2926,71 @@ function drawTitle() {
     [touch ? 'REVERSE' : 'HOLD DOWN', 'BACK UP, INDICATE TO TURN'],
     ['', 'TIPPING AND BOARDING ONLY'],
     ['', 'WHILE THE LORRY IS STOPPED'],
-    ['', 'SHOP BINS NEED TWO WORKERS'],
   ];
   lines.forEach(([k, v], i) => {
     drawText(ctx, k, 52, 94 + i * 9, C.orange);
     drawText(ctx, v, 104, 94 + i * 9, C.white);
   });
   centreText(ctx, `< ${onCampaign ? 'CAMPAIGN' : G.map.name} >`, 165, C.yellow, 2);
-  const started = campaign.level > 0 || campaign.savings > 0;
+  const started = underWay();
   centreText(ctx, !onCampaign ? `FREE PLAY: ${freeRecycling ? 'RECYCLING DAY' : 'BIN DAY'}`
-    : `LEVEL ${campaign.level + 1} OF ${LEVELS.length}   SAVINGS ${pounds(campaign.savings)}   BEST ${pounds(campaign.best)}`, 180, C.white);
+    : `YEAR ${campaign.year}, ${G.season}, ${DAYS[campaign.day] || 'SUNDAY'}   BANK ${pounds(campaign.balance)}${campaign.best === null ? '' : `   BEST ${pounds(campaign.best)}`}`, 180, C.white);
   if (!onCampaign && !touch) centreText(ctx, `UP OR DOWN: CHANGE TO ${freeRecycling ? 'BIN' : 'RECYCLING'} DAY`, 190, C.grey);
   if (onCampaign && started && (confirmReset || !touch))
     centreText(ctx, confirmReset ? `${touch ? 'TAP' : 'PRESS N'} AGAIN TO LOSE THIS CAMPAIGN` : 'N: START A NEW CAMPAIGN', 190, confirmReset ? C.red : C.grey);
-  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, touch ? 'TAP START' : 'PRESS ENTER TO START', 203, C.green);
+  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, touch ? 'TAP START' : 'PRESS ENTER TO START', 201, C.green);
+  centreText(ctx, touch ? 'TAP HOW TO PLAY FOR THE RULES' : 'H: HOW TO PLAY', 210, C.orange);
+}
+
+// ---- how to play
+const HELP = [
+  ['THE ROUND', [
+    ['THE LORRY DRIVES ITSELF. YOU ARE IN CHARGE OF THE CREW.', ''],
+    ['STOP', 'HOLD SPACE|HOLD THE STOP BUTTON', 'THE LORRY WAITS UNTIL YOU LET GO'],
+    ['CREW', 'PRESS 1 TO 4|TAP A CREW BUTTON', 'ONE WORKER FETCHES THE NEAREST FULL BIN'],
+    ['TURN', 'LEFT OR RIGHT ARROW|TAP AN ARROW', "INDICATE, THE DRIVER'S WAY, BEFORE A JUNCTION"],
+    ['REVERSE', 'HOLD THE DOWN ARROW|HOLD REVERSE', 'SLOWLY! INDICATE TO TURN'],
+    ['- CREW CAN ONLY TIP BINS AND CLIMB ABOARD WHILE THE LORRY', 'IS STOPPED. EMPTY BINS GO BACK WHERE THEY CAME FROM.'],
+    ['- CALLING A WORKER WHO IS ALREADY OUT ONLY HOLDS THEM UP.', ''],
+    ['- SHOPS HAVE LARGE BINS, WHICH TAKE TWO WORKERS TO EMPTY.', 'SEND A SECOND WHEN THE FIRST ASKS FOR HELP.'],
+    ['- ON RECYCLING DAYS HOUSES PUT OUT BAGS. A WORKER CAN', 'CARRY TWO, AND TAKES THE EMPTY BAGS BACK.'],
+    ['- RED LIGHTS STOP THE LORRY, SO THEY ARE A CHANCE TO WORK.', ''],
+  ]],
+  ['THE CAMPAIGN', [
+    ['- YOU RUN ONE ROUND A DAY, MONDAY TO SATURDAY, EACH IN A', 'DIFFERENT PLACE. START AND FINISH AT THE DEPOT.'],
+    ['- EACH DAY HIRE A LORRY AND UP TO FOUR CREW. THEY DIFFER IN', 'PRICE, SPEED, RANGE AND HOW FAST THEY TIP.'],
+    [`- THE COUNCIL PAYS A FEE IF YOU EMPTY ${Math.round(PASS_SHARE * 100)}% OF THE BINS. YOU PAY`, 'FOR HIRE, MISSED BINS AND OVERTIME.'],
+    [`- NOBODY WORKS MORE THAN ${MAX_STREAK} DAYS IN A ROW. WHOEVER WORKS`, 'MONDAY TO FRIDAY IS ON LEAVE ON SATURDAY.'],
+    ['- SUNDAY IS A REST, AND SHOWS HOW THE WEEK WENT. THEN THE', 'SAME PLACES COME ROUND AGAIN, WITH DIFFERENT BINS OUT.'],
+    ['- AT LEAST ONE DAY A WEEK IS A RECYCLING DAY.', ''],
+    [`- EACH SEASON LASTS ${SEASON_WEEKS} WEEKS. IN AUTUMN IT MAY RAIN AND IN`, 'WINTER IT MAY SNOW, WHICH SLOWS EVERYBODY DOWN.'],
+    ['- YOU CAN GO INTO DEBT, BUT IF YOU OWE THE BANK MORE THAN', `${pounds(MAX_DEBT)} AT THE END OF WINTER, THE GAME IS OVER.`],
+  ]],
+];
+function drawHelp() {
+  const [title, lines] = HELP[G.page];
+  skin.panel(12, 20, 296, 230);
+  centreText(ctx, `HOW TO PLAY: ${title}`, 28, C.yellow, 2);
+  let y = 47;
+  for (const [a, b, c] of lines) {
+    if (c) {                                 // a control: what it is called, what to press and what it does
+      const [keyboard, tap] = b.split('|');
+      drawText(ctx, a, 24, y, C.orange);
+      drawText(ctx, touch ? tap : keyboard, 60, y, C.white);
+      drawText(ctx, c, 60, y + 8, C.grey);
+      y += 19;
+      continue;
+    }
+    drawText(ctx, a, 24, y, C.white);
+    if (b) drawText(ctx, b, 30, y + 8, C.white);
+    y += b ? 20 : 12;
+  }
+  const last = G.page === HELP.length - 1;
+  centreText(ctx, touch ? `PAGE ${G.page + 1} OF ${HELP.length}` : `${last ? 'ENTER: BACK TO THE TITLE' : 'ENTER: NEXT PAGE   ESC: BACK'}`, 238, C.green);
 }
 
 // ---- campaign screens
+const WEATHER_NAMES = { dry: 'DRY', rain: 'RAIN, SO EVERYONE IS SLOWER', snow: 'SNOW, SO EVERYONE IS MUCH SLOWER' };
 // How good a value is on a bar, from 0.15 (worst on offer) to 1 (best).
 function rate(value, all) {
   const cap = v => (v === Infinity ? 200 : v);
@@ -2538,16 +3005,18 @@ function drawHire() {
     skin.plate(x, y + 1, 44 * f, 3, C.green);
   };
   skin.panel(12, 20, 296, 230);
-  centreText(ctx, `LEVEL ${campaign.level + 1}: ${G.map.name}`, 27, C.yellow, 2);
-  centreText(ctx, `${G.recycling ? 'RECYCLING DAY!   ' : ''}FEE ${pounds(level.fee)}   ${items()} ${total}   SHIFT ${clock(level.shift)}`, 43,
+  centreText(ctx, `${DAYS[campaign.day]}: ${G.map.name}`, 25, C.yellow, 2);
+  centreText(ctx, `${G.season}, WEEK ${campaign.week % SEASON_WEEKS + 1} OF ${SEASON_WEEKS}   WEATHER: ${WEATHER_NAMES[G.weather]}`, 39, G.weather === 'dry' ? C.white : '#9fd0ff');
+  centreText(ctx, `${G.recycling ? 'RECYCLING DAY!   ' : ''}FEE ${pounds(level.fee)}   ${items()} ${total}   SHIFT ${clock(level.shift)}`, 46,
              G.recycling ? C.green : C.white);
-  centreText(ctx, `${G.recycling ? 'COLLECT' : 'EMPTY'} AT LEAST ${minimumBins(total)} ${items()} OR THE COUNCIL WONT PAY`, 51, C.white);
-  centreText(ctx, `MISSED ${items()} ${pounds(level.fine)} EACH   OVERTIME ${pounds(level.overtime)} PER 10 SECONDS`, 59, C.white);
+  centreText(ctx, `${G.recycling ? 'COLLECT' : 'EMPTY'} AT LEAST ${minimumBins(total)} ${items()} OR THE COUNCIL WONT PAY`, 53, C.white);
+  centreText(ctx, `MISSED ${items()} ${pounds(level.fine)} EACH   OVERTIME ${pounds(level.overtime)} PER 10 SECONDS`, 60, C.white);
 
-  const COLS = [40, 104, 140, 196, 252];
-  const heads = (y, names) => names.forEach((n, i) => drawText(ctx, n, COLS[i], y, C.grey));
+  const COLS = [40, 93, 140, 196, 252], DAYS_AT = 115;
+  const heads = (y, names) => names.forEach((n, i) => drawText(ctx, n, i ? COLS[i] : 24, y, C.grey));
   heads(68, ['LORRY', 'COST', 'SPEED']);
   heads(112, ['CREW, UP TO 4', 'COST', 'WALKING', 'RANGE', 'TIPPING']);
+  drawText(ctx, 'DAYS', DAYS_AT, 112, C.grey);
   HIRE_ROWS.forEach((r, n) => {
     const here = n === row;
     if (r.kind === 'start') {
@@ -2561,8 +3030,11 @@ function drawHire() {
     const hired = slot >= 0 || (r.kind === 'lorry' && team.lorry === r.i);
     if (slot >= 0) skin.badge(slot, 27, r.y, true);
     else if (hired) drawText(ctx, '>', 27, r.y, C.green);
-    drawText(ctx, item.name, COLS[0], r.y, hired ? C.green : C.white);
-    drawText(ctx, pounds(item.cost), COLS[1], r.y, hired ? C.green : C.white);
+    const away = r.kind === 'crew' && onLeave(r.i), colour = away ? C.grey : hired ? C.green : C.white;
+    drawText(ctx, item.name, COLS[0], r.y, colour);
+    drawText(ctx, pounds(item.cost), COLS[1], r.y, colour);
+    if (r.kind === 'crew') drawText(ctx, `${campaign.streak[r.i]}/${MAX_STREAK}`, DAYS_AT, r.y, away ? C.red : campaign.streak[r.i] === MAX_STREAK - 1 ? C.orange : colour);
+    if (away) { drawText(ctx, 'ON LEAVE TODAY', COLS[2], r.y, C.red); return; }
     if (r.kind === 'lorry') bar(COLS[2], r.y, rate(item.speed, LORRIES.map(l => l.speed)));
     else {
       bar(COLS[2], r.y, rate(item.speed, CREW.map(c => c.speed)));
@@ -2571,7 +3043,7 @@ function drawHire() {
     }
   });
   const cost = hireCost(team);
-  centreText(ctx, `SAVINGS ${pounds(campaign.savings)}   HIRE ${pounds(cost)}   PROFIT IF PERFECT ${pounds(level.fee - cost)}`,
+  centreText(ctx, `BANK ${pounds(campaign.balance)}   HIRE ${pounds(cost)}   PROFIT IF PERFECT ${pounds(level.fee - cost)}`,
              193, level.fee < cost ? C.orange : C.yellow);
   centreText(ctx, note || (touch ? 'TAP A LORRY AND CREW, THEN START' : 'UP AND DOWN: MOVE   ENTER: CHOOSE   ESC: BACK'), 234, note ? C.red : C.grey);
 }
@@ -2579,27 +3051,54 @@ function drawHire() {
 function drawPaySlip() {
   const s = G.slip;
   skin.panel(56, 44, 208, 172);
-  centreText(ctx, s.last ? 'CAMPAIGN DONE!' : s.passed ? 'PAY SLIP' : 'NOT PAID!', 53, s.passed ? C.yellow : C.red, 2);
-  centreText(ctx, s.passed ? `LEVEL ${s.level + 1}: ${s.emptied} OF ${s.total} ${items()} IN ${clock(s.time)}`
+  centreText(ctx, s.passed ? 'PAY SLIP' : 'NOT PAID!', 53, s.passed ? C.yellow : C.red, 2);
+  centreText(ctx, s.passed ? `${DAYS[s.day]}: ${s.emptied} OF ${s.total} ${items()} IN ${clock(s.time)}`
                            : `ONLY ${s.emptied} OF ${s.total} ${items()}, NEEDED ${minimumBins(s.total)}`, 70, C.white);
   const rows = [
     ['COUNCIL FEE', s.fee], ['LORRY HIRE', -s.lorry], ['CREW HIRE', -s.crew],
     [`MISSED ${items()} (${s.total - s.emptied})`, -s.fines], ['OVERTIME', -s.overtime],
-    [s.profit < 0 ? 'LOSS' : 'PROFIT', s.profit], ['SAVINGS', s.after],
+    [s.profit < 0 ? 'LOSS' : 'PROFIT', s.profit], ['BANK BALANCE', s.after],
   ];
   rows.forEach(([name, n], i) => {
     const y = 84 + i * 10 + (i > 4 ? 5 : 0);
-    const colour = i === 5 ? (n < 0 ? C.red : C.green) : i === 6 ? C.yellow : C.white;
+    const colour = i === 5 ? (n < 0 ? C.red : C.green) : i === 6 ? (n < 0 ? C.orange : C.yellow) : C.white;
     const value = pounds(n === 0 ? 0 : n);
     drawText(ctx, name, 80, y, colour);
     drawText(ctx, value, 240 - textWidth(value), y, colour);
   });
   skin.plate(80, 134, 160, 1, C.grey);
-  if (s.before + s.profit < 0) centreText(ctx, 'THE REST OF THE DEBT IS WRITTEN OFF', 162, C.grey);
-  if (s.last) centreText(ctx, s.isBest ? 'YOUR BEST CAMPAIGN YET!' : `BEST CAMPAIGN ${pounds(campaign.best)}`, 176, C.yellow);
   if (s.tip) centreText(ctx, s.tip, 187, C.orange);
-  const next = touch ? `TAP ${menuLabels()[0]}` : s.last ? 'PRESS ENTER TO FINISH' : s.passed ? 'PRESS ENTER FOR THE NEXT LEVEL' : 'PRESS ENTER TO TRY AGAIN';
+  const next = touch ? `TAP ${menuLabels()[0]}` : s.day === LEVELS.length - 1 ? 'PRESS ENTER FOR SUNDAY' : 'PRESS ENTER FOR THE NEXT DAY';
   if (Math.floor(performance.now() / 500) % 2) centreText(ctx, next, 198, C.green);
+}
+
+function drawSunday() {
+  const { log, week, year, balance } = campaign, sum = k => log.reduce((n, l) => n + l[k], 0);
+  const bust = isBust(), done = yearOver(), profit = sum('profit');
+  skin.panel(12, 20, 296, 230);
+  centreText(ctx, bust ? 'GAME OVER' : done ? `END OF YEAR ${year}` : 'SUNDAY: A DAY OFF', 28, bust ? C.red : C.yellow, 2);
+  centreText(ctx, `HOW THE WEEK WENT: ${G.season}, WEEK ${week % SEASON_WEEKS + 1} OF ${SEASON_WEEKS}, YEAR ${year}`, 45, C.white);
+  const RIGHT = [142, 162, 184, 207, 233, 269, 298];       // columns of figures, by their right-hand edges
+  const line = (y, name, cells, colours) => {
+    drawText(ctx, name, 22, y, colours[0]);
+    cells.forEach((c, i) => drawText(ctx, c, RIGHT[i] - textWidth(c), y, i === cells.length - 1 ? colours[1] : colours[0]));
+  };
+  const money = l => [l.fee, -l.hire, -l.fines, -l.overtime, l.profit].map(n => pounds(n || 0));
+  line(60, 'PLACE', ['BINS', 'TIME', 'FEE', 'HIRE', 'MISSED', 'OVERTIME', 'PROFIT'], [C.grey, C.grey]);
+  log.forEach((l, i) => line(74 + i * 13, `${DAYS[i].slice(0, 3)} ${LEVELS[i].map.name}`, [`${l.emptied}/${l.total}`, clock(l.time), ...money(l)],
+                             [l.fee ? C.white : C.orange, l.profit < 0 ? C.red : C.green]));
+  skin.plate(22, 151, 276, 1, C.grey);
+  const all = Object.fromEntries(['emptied', 'total', 'time', 'fee', 'hire', 'fines', 'overtime', 'profit'].map(k => [k, sum(k)]));
+  line(157, 'THE WEEK', [`${all.emptied}/${all.total}`, clock(all.time), ...money(all)], [C.yellow, profit < 0 ? C.red : C.green]);
+  const best = log.reduce((b, l, i) => (l.profit > log[b].profit ? i : b), 0), unpaid = log.filter(l => !l.fee).length;
+  centreText(ctx, `BEST DAY: ${DAYS[best]}, ${pounds(log[best].profit)}${unpaid ? `   DAYS NOT PAID FOR: ${unpaid}` : ''}`, 172, C.white);
+  centreText(ctx, `BANK BALANCE ${pounds(balance)}`, 186, balance < 0 ? C.orange : C.green, 2);
+  const left = YEAR_WEEKS - 1 - week;
+  centreText(ctx, bust ? `YOU OWE MORE THAN ${pounds(MAX_DEBT)}, SO THE BANK HAS CLOSED YOUR ACCOUNT`
+    : done ? (campaign.best === null || balance > campaign.best ? 'YOUR BEST YEAR END YET! SPRING IS ON ITS WAY' : 'SPRING IS ON ITS WAY')
+    : balance < -MAX_DEBT ? `PAY OFF ${pounds(-MAX_DEBT - balance)} OR MORE BY THE END OF THE YEAR` : `${left} MORE WEEK${left === 1 ? '' : 'S'} THIS YEAR`, 204, bust || balance < -MAX_DEBT ? C.red : C.white);
+  if (!done && seasonOf(week + 1) !== G.season) centreText(ctx, `NEXT WEEK IT IS ${seasonOf(week + 1)}`, 214, C.yellow);
+  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, touch ? `TAP ${menuLabels()[0]}` : bust ? 'PRESS ENTER TO FINISH' : 'PRESS ENTER FOR MONDAY', 234, C.green);
 }
 
 function drawResults() {
@@ -2627,12 +3126,15 @@ function drawResults() {
 function proceed() {
   if (G.paused) G.paused = false;
   else if (G.mode === 'hire') hireChoose();
-  else if (G.mode === 'payslip') { if (G.slip.last) showCampaignTitle(); else openHire(); }
-  else if (G.mode === 'title' && onCampaign) openHire();
+  else if (G.mode === 'payslip') openDay();
+  else if (G.mode === 'sunday') leaveSunday();
+  else if (G.mode === 'help') { if (G.page < HELP.length - 1) G.page++; else goBack(); }
+  else if (G.mode === 'title' && onCampaign) openDay();
   else if (G.mode === 'title' || G.mode === 'over') newGame();
 }
 function goBack() {
-  if (G.mode === 'hire' || G.mode === 'payslip') showCampaignTitle();
+  if (['hire', 'payslip', 'sunday'].includes(G.mode)) showCampaignTitle();
+  else if (G.mode === 'help') G.mode = 'title';
   else if (G.mode === 'over') chooseMap(0);
 }
 function askReset() { resetCampaign(); showCampaignTitle(); }
@@ -2652,6 +3154,7 @@ addEventListener('keydown', e => {
     if (step) { e.preventDefault(); hireMove(step); return; }
     if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) hireChoose(); return; }
   }
+  if (e.code === 'KeyH' && !e.repeat) { showHelp(); return; }
   if (e.code === 'KeyN' && !e.repeat && G.mode === 'title' && onCampaign) { askReset(); return; }
   if (e.code === 'Space') { e.preventDefault(); keys.space = true; return; }
   const m = DIGIT.exec(e.code);
@@ -2696,22 +3199,25 @@ const pads = {};
 const held = { space: new Set(), reverse: new Set() };       // the fingers on STOP and REVERSE
 let padMode = '', padSince = 0;    // which buttons are showing, and since when
 
-// The menu's buttons: go on, go back or change something. '' hides one.
+// The menu's buttons: go on, go back or change something, and how to play. '' hides one.
 function menuLabels() {
-  if (G.paused) return ['CARRY ON', ''];
+  if (G.paused) return ['CARRY ON', '', ''];
   switch (G.mode) {
     case 'title': return ['START', !onCampaign ? (freeRecycling ? 'BIN DAY' : 'RECYCLING DAY')
-      : campaign.level > 0 || campaign.savings > 0 ? (confirmReset ? 'REALLY?' : 'NEW CAMPAIGN') : ''];
-    case 'hire': return ['START', 'BACK'];
-    case 'payslip': return [G.slip.last ? 'FINISH' : G.slip.passed ? 'NEXT LEVEL' : 'TRY AGAIN', 'TITLE'];
-    case 'over': return ['PLAY AGAIN', 'CHANGE MAP'];
+      : underWay() ? (confirmReset ? 'REALLY?' : 'NEW CAMPAIGN') : '', 'HOW TO PLAY'];
+    case 'help': return [G.page < HELP.length - 1 ? 'NEXT PAGE' : 'DONE', G.page < HELP.length - 1 ? 'BACK' : '', ''];
+    case 'sunday': return [isBust() ? 'FINISH' : 'MONDAY', 'TITLE', ''];
+    case 'hire': return ['START', 'BACK', ''];
+    case 'payslip': return [G.slip.day === LEVELS.length - 1 ? 'SUNDAY' : 'NEXT DAY', 'TITLE', ''];
+    case 'over': return ['PLAY AGAIN', 'CHANGE MAP', ''];
   }
-  return ['', ''];
+  return ['', '', ''];
 }
 const padKey = () => G.mode + G.paused;
 function menuPress(n) {
   // Someone tapping away as a level ends shouldn't skip the pay slip.
   if (padKey() !== padMode || performance.now() - padSince < 600) return;
+  if (n === 2) { showHelp(); return; }
   if (n) { if (G.mode === 'title') { if (onCampaign) askReset(); else toggleRecycling(); } else goBack(); return; }
   if (G.mode === 'hire') G.hire.row = HIRE_ROWS.length - 1;
   proceed();
@@ -2756,7 +3262,7 @@ function buildPads() {
   pads.reverse = make(right, 'button', 'reverse', 'REVERSE');
   for (const [el, k] of [[pads.stop, 'space'], [pads.reverse, 'reverse']])
     onDown(el, e => { if (!G.paused) { held[k].add(e.pointerId); keys[k] = true; } });
-  pads.menu = [1, 0].map(n => { const el = make(right, 'button', n ? 'menu' : 'menu go'); onTap(el, () => menuPress(n)); return el; }).reverse();
+  pads.menu = [2, 1, 0].map(n => { const el = make(right, 'button', n ? 'menu' : 'menu go'); onTap(el, () => menuPress(n)); return el; }).reverse();
   pads.turn = make(document.body, 'div', 'turn', 'Turn the tablet sideways to play');
   pads.turn.hidden = true;
   for (const el of [left, right, canvas]) el.addEventListener('contextmenu', e => { if (touch) e.preventDefault(); });
@@ -2845,11 +3351,11 @@ if (touchFirst()) setTouch(true);
 
 // Hooks for tests and for poking at the game from the console.
 window.BinBoss = {
-  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, todaysLevel, recyclingDays, savedDays, waysOn, waysBack, nearestBin, needsHelp, signal, settle, payTip, textWidth, playtestReport, minimumBins, hireCost, freshState,
+  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, WEEK_MAPS, todaysLevel, campaignDay, recyclingDays, weekWeather, validSave, newCampaign, camera, isBust, waysOn, waysBack, nearestBin, needsHelp, signal, settle, payTip, textWidth, playtestReport, minimumBins, hireCost, freshState,
   get campaign() { return campaign; }, set campaign(c) { campaign = c; }, set G(g) { G = g; },
-  showCampaignTitle, openHire, startLevel, chooseMap, indicate, newGame, update, dispatch, dockPoint, render, pads, setTouch, pauseGame, get touch() { return touch; },
+  showCampaignTitle, openHire, openSunday, startLevel, chooseMap, indicate, newGame, update, dispatch, dockPoint, render, pads, setTouch, pauseGame, get touch() { return touch; },
   setSkin: name => setSkin(name === 'classic' ? classic : modern),
-  consts: { MAX_BAGS, NEXT_HOUSE, LORRY_SPEED, WORKER_SPEED, EMPTY_TIME, STEP, REVERSE, BIG_TIP, RED_TIME },
+  consts: { MAX_BAGS, NEXT_HOUSE, LORRY_SPEED, WORKER_SPEED, EMPTY_TIME, STEP, REVERSE, BIG_TIP, RED_TIME, UNLOAD_TIME },
 };
 
 if (!window.BINBOSS_TEST) {

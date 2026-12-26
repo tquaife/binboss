@@ -5,30 +5,53 @@
 <script src="../game.js"></script>
 <script>
 // Plays one campaign level with every possible team and prints the results as JSON.
-// Run through tests/balance.py. ?level=0&part=0&parts=4 plays a share of the teams; &recycling makes it a recycling day.
+// Run through tests/balance.py. ?level=0&part=0&parts=4 plays a share of the teams; &recycling makes it a recycling day,
+// &weather=rain or snow slows everybody down.
 const B = window.BinBoss, q = new URLSearchParams(location.search);
-const levelNo = +q.get('level'), part = +(q.get('part') || 0), parts = +(q.get('parts') || 1);
+const levelNo = +q.get('level'), part = +(q.get('part') || 0), parts = +(q.get('parts') || 1), every = +(q.get('every') || 1);
 const level = B.LEVELS[levelNo], DT = 1 / 10;
 // The bot reacts instantly, so its times are stretched to be nearer a person's: in the first
 // play-test (playtests/) each level took 1.4 to 1.65 times the bot's best with the same team.
 const PACE = 1.5;
 
-// Ways round each map worth trying: everything, and short cuts for crew who walk far.
-const ROUTES = [
-  ['in a b out'],
-  ['in a a2 a b b2 b c c2 c out', 'in a a2 a b c c2 c out', 'in a b b2 b c c2 c out', 'in a b c out'],
-  ['in a a2 c2 c b b2 d2 d out', 'in a b b2 d2 d c c2 a2 a b c d out', 'in a b c d out'],
-  ['in a3 a2 a1 b1 b2 b3 c3 c2 c1 out', 'in a3 b3 c3 c2 b2 a2 a1 b1 c1 out',
-   'in a3 a2 b2 b3 c3 c2 c1 out', 'in a3 a2 a1 b1 c1 out'],
-  ['in a p q r t s q r t u c out', 'in a c u t s q p a c out', 'in a p q s t u c out', 'in a p q r t u c out', 'in a c out'],
-][level.map].map(r => r.split(' '));
+// Ways round the map worth trying. Each is found by driving to the nearest road not yet done, with
+// some luck in the choice, until all of them (or for the short cuts, most of them) have been. The
+// shortest of many tries are kept.
+const M = level.map;
+let seed = 5; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+const road = (p, q) => [p, q].sort().join(' '), long = (p, q) => Math.hypot(M.nodes[p][0] - M.nodes[q][0], M.nodes[p][1] - M.nodes[q][1]);
+const streets = [...new Set(M.roads.map(r => r.split(' ')).filter(r => !r.includes('in') && !r.includes('out')).map(([p, q]) => road(p, q)))];
+// the way from here (having come from `from`) to the first road that `wanted` likes
+function drive(from, at, wanted) {
+  const best = new Map([[from + ' ' + at, 0]]), queue = [{ d: 0, from, at, path: [] }];
+  while (queue.length) {
+    queue.sort((p, q) => p.d - q.d);
+    const { d, from: f, at: n, path } = queue.shift();
+    for (const next of Object.values(B.waysOn(M, f, n))) {
+      const there = [...path, next], cost = d + long(n, next) * (1 + 0.5 * rnd());
+      if (wanted(n, next)) return there;
+      if (next !== 'out' && !(best.get(n + ' ' + next) <= cost)) { best.set(n + ' ' + next, cost); queue.push({ d: cost, from: n, at: next, path: there }); }
+    }
+  }
+  return null;
+}
+function tour(share) {
+  const route = ['in', M.links.in[0]], left = new Set(streets), size = l => [...l].reduce((sum, r) => sum + long(...r.split(' ')), 0), all = size(left);
+  while (size(left) > (1 - share) * all + 1) {
+    for (const n of drive(route.at(-2), route.at(-1), (p, q) => left.has(road(p, q)))) { left.delete(road(route.at(-1), n)); route.push(n); }
+  }
+  route.push(...drive(route.at(-2), route.at(-1), (p, q) => q === 'out'));
+  return { route, length: route.slice(1).reduce((sum, n, i) => sum + long(route[i], n), 0) };
+}
+const shortest = share => Array.from({ length: 300 }, () => tour(share)).sort((p, q) => p.length - q.length)[0];
+const TOURS = [shortest(1), shortest(0.85)], ROUTES = TOURS.map(t => t.route);
 // Habits: stop every `gap` px if there is a bin within `reach`; `rush` drives on while
 // crew are still out, instead of waiting for them.
-const HABITS = [[45, 45, true], [70, 60, true], [110, 90, true], [160, 400, true], [70, 60, false]]
+const HABITS = [[45, 45, true], [70, 60, true], [110, 90, true], [70, 60, false]]
   .map(([gap, reach, rush]) => ({ gap, reach, rush }));
 
 function play(team, route, { gap, reach, rush }) {
-  const G = B.freshState('play', team, null, B.campaign.recycling);
+  const G = B.freshState('play', team, null, B.campaign.days[levelNo], B.campaignDay());
   B.G = G;                       // G.level stays null, so the campaign itself isn't touched
   let nextStop = gap / 2, parked = false, seen = '', moreAt = '', more = false;
   const moreHere = () => {
@@ -36,7 +59,7 @@ function play(team, route, { gap, reach, rush }) {
     if (now !== moreAt) { moreAt = now; more = B.nearestBin(0).dist <= reach; }
     return more;
   };
-  while (G.mode === 'play' && G.t < 400) {
+  while (G.mode === 'play' && G.t < 900) {
     const at = G.route.segs.length, want = route[at + 1];
     if (want) {
       const ways = B.waysOn(G.map, route[at - 1], route[at]);
@@ -72,10 +95,11 @@ function play(team, route, { gap, reach, rush }) {
     }
     B.update(DT);
   }
-  return { emptied: G.emptied, time: G.t };
+  return { emptied: G.emptied, time: G.home === null ? G.t : G.home };
 }
 
-B.campaign = { ...B.campaign, level: levelNo, recycling: q.has('recycling') };
+const weather = q.get('weather') || 'dry', each = v => B.LEVELS.map(() => v);
+B.campaign = { ...B.newCampaign(null), week: { dry: 0, rain: 4, snow: 6 }[weather], day: levelNo, days: each(q.has('recycling')), weather: each(weather) };
 B.openHire();
 const today = B.todaysLevel();       // a longer shift on recycling days
 const total = B.G.bins.length, rows = [];
@@ -84,7 +108,8 @@ for (let mask = 1; mask < 1 << B.CREW.length; mask++) {
   const crew = B.CREW.map((_, i) => i).filter(i => mask & (1 << i));
   if (crew.length > 4) continue;
   for (let lorry = 0; lorry < B.LORRIES.length; lorry++) {
-    if (n++ % parts !== part) continue;
+    if (n++ % every) continue;
+    if (Math.floor((n - 1) / every) % parts !== part) continue;
     if (q.get('only') && rows.length >= +q.get('only')) continue;
     const team = { lorry, crew }, runs = [];
     for (const [r, route] of ROUTES.entries()) for (const h of HABITS) {
@@ -98,6 +123,6 @@ for (let mask = 1; mask < 1 << B.CREW.length; mask++) {
 }
 const pre = document.createElement('pre');
 pre.id = 'out';
-pre.textContent = JSON.stringify({ level: today, lorries: B.LORRIES, crew: B.CREW.map(c => ({ ...c, range: Math.min(c.range, 999) })), rows });
+pre.textContent = JSON.stringify({ level: { ...today, map: M.name }, tours: TOURS, lorries: B.LORRIES, crew: B.CREW.map(c => ({ ...c, range: Math.min(c.range, 999) })), rows });
 document.body.replaceChildren(pre);
 </script>
