@@ -665,7 +665,6 @@ function classicGround(m) {
   for (const [x, y, len] of m.dashesDown) for (let i = 0; i < len; i += 8) rect(g, x - 1, y + i, 2, 4, C.dash);
   for (const [x, y, len] of m.dashesAcross) for (let i = 0; i < len; i += 8) rect(g, x + i, y - 1, 4, 2, C.dash);
   for (const [x, y] of giveWayMarks(m)) rect(g, x, y, 2, 2, C.dash);
-  for (const line of stopLines(m)) rect(g, ...line, C.dash);
   for (const [txt, x, y] of m.signs) drawText(g, txt, x, y, C.dash);
   for (const [x, y, way] of m.arrows) {
     if (way === 'right') rect(g, x, y, 8, 2, C.dash);
@@ -748,20 +747,24 @@ function giveWayMarks(m) {
   return marks;
 }
 
-// The solid line across the driver's side at a crossroads: rectangles.
+// The solid line across the driver's side at a crossroads: rectangles. They are painted the colour
+// of the light they belong to, for anybody who doesn't know which light is whose.
 function stopLines(m) {
   return m.crossroads.flatMap(node => m.links[node].filter(from => from !== 'out').map(from => {
     const h = heading(m, from, node), [x, y] = m.nodes[node], back = m.roadHalf + 2, wide = m.roadHalf - 2;
     const cx = x - h.dx * back + h.dy * (1 + wide / 2), cy = y - h.dy * back - h.dx * (1 + wide / 2);
-    return h.dx ? [cx - 1, cy - wide / 2, 2, wide] : [cx - wide / 2, cy - 1, wide, 2];
+    return { across: h.dx !== 0, box: h.dx ? [cx - 1, cy - wide / 2, 2, wide] : [cx - wide / 2, cy - 1, wide, 2] };
   }));
 }
 
-// The traffic lights: one for each way in, on the pavement at the driver's left.
+// The traffic lights: one for each way in, on the pavement at the driver's left. They stand a little
+// way back from the corner, so that it is clear which road each one is for.
+const LIGHT_BACK = 8;
 function signalPosts(m) {
   return m.crossroads.flatMap(node => m.links[node].filter(from => from !== 'out').map(from => {
-    const h = heading(m, from, node), [x, y] = m.nodes[node], back = m.roadHalf + 4, out = m.roadHalf + 3;
-    return { x: x - h.dx * back + h.dy * out, y: y - h.dy * back - h.dx * out, across: h.dx !== 0 };
+    const h = heading(m, from, node), [x, y] = m.nodes[node], back = m.roadHalf + 4 + LIGHT_BACK, out = m.roadHalf + 3;
+    // the lamps are drawn above the foot of the post, so on a road up the screen the foot goes further down
+    return { x: x - h.dx * back + h.dy * out, y: y - h.dy * back - h.dx * out + (h.dy ? 6 : 0), across: h.dx !== 0 };
   }));
 }
 
@@ -856,6 +859,7 @@ const classic = {
     if (full) { rect(ctx, x - 2, y - 3, 2, 1, C.white); rect(ctx, x + 1, y - 3, 1, 1, C.yellow); }
     rect(ctx, x - 4, y - 2, 8, 2, dark); rect(ctx, x - 4, y - 2, 7, 1, light);
   },
+  stopLine(box, state) { rect(ctx, ...box.map(Math.round), { red: '#b9544d', redamber: '#b9544d', amber: '#c2924a', green: '#5c9e70' }[state]); },
   signal(x, y, state) {
     x = Math.round(x); y = Math.round(y);
     rect(ctx, x, y - 3, 1, 4, '#555');
@@ -1049,7 +1053,6 @@ const modern = (() => {
     for (const [x, y, len] of m.dashesDown) for (let i = 0; i < len; i += 8) box(g, x - 0.6, y + i, 1.2, 4.4, 0.4, paint);
     for (const [x, y, len] of m.dashesAcross) for (let i = 0; i < len; i += 8) box(g, x + i, y - 0.6, 4.4, 1.2, 0.4, paint);
     for (const [x, y] of giveWayMarks(m)) box(g, x + 0.1, y + 0.1, 1.8, 1.8, 0.4, paint);
-    for (const [x, y, w, h] of stopLines(m)) box(g, x, y, w, h, 0.3, paint);
     for (const [txt, x, y] of m.signs) drawText(g, txt, x, y, paint);
     for (const [x, y, way] of m.arrows) {
       g.save();
@@ -1433,6 +1436,15 @@ const modern = (() => {
     ctx.restore();
   }
 
+  function drawStopLine([x, y, w, h], state) {
+    // like worn road paint: they should inform without drawing the eye from the rest of the map
+    const colour = { red: '#b9544d', redamber: '#b9544d', amber: '#c2924a', green: '#5c9e70' }[state];
+    ctx.save();
+    ctx.shadowColor = colour; ctx.shadowBlur = 2 * res;        // just a hint of a glow
+    box(ctx, x, y, w, h, 0.4, colour);
+    ctx.restore();
+  }
+
   function drawSignal(x, y, state) {
     oval(ctx, x + 0.6, y + 0.3, 1.8, 0.7, 'rgba(15,20,25,0.4)');
     box(ctx, x - 0.4, y - 4, 0.8, 4.3, 0.3, '#5d646b');
@@ -1511,6 +1523,7 @@ const modern = (() => {
     lorry: drawLorry,
     bin: drawBin,
     bigBin: drawBigBin,
+    stopLine: drawStopLine,
     signal: drawSignal,
     bag: drawBag,
     worker: drawWorker,
@@ -2312,6 +2325,7 @@ function render() {
   ctx.translate(0, HUD_H);
   const { ground, decks } = scenery(), above = lorryOnBridge();
   ctx.drawImage(ground, 0, 0, W, MAP_H);
+  for (const { box, across } of stopLines(G.map)) skin.stopLine(box, signal(across, G.t));
   drawBins();
   if (G.recycling) drawBagMarkers();
   if (!above) skin.lorry();
