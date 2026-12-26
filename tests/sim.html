@@ -222,7 +222,14 @@ parts.roads = () => {
   const done0 = pw.progress; B.dispatch(0); run(0.9);
   ok(pw.progress === done0, 'tipping pauses too'); snap('Paused while tipping');
   B.keys.space = false; run(0.2); B.dispatch(0);
-  ok(pw.pause === 1 && pw.timesPaused === 3, 'it counts while the lorry is moving, and again starts a fresh second');
+  ok(pw.pause === 1 && pw.timesPaused === 3, 'it counts while the lorry is moving');
+  for (let i = 0; i < 4; i++) { run(0.1); B.dispatch(0); }
+  const spot = { x: pw.x, y: pw.y }; run(2.5);
+  ok(dist(pw, spot) === 0 && pw.pause > 0, 'further presses add half a second: five quick ones, three seconds');
+  run(0.2); ok(pw.pause <= 0 && dist(pw, spot) > 0, 'and no longer than that');
+  const t0 = G.t; B.dispatch(0); for (let i = 0; i < 30; i++) { run(0.1); B.dispatch(0); }
+  runUntil(() => pw.pause <= 0); ok(Math.abs(G.t - t0 - 6) < 0.05, `hammering away costs six seconds at most (${(G.t - t0).toFixed(2)})`);
+  B.dispatch(0); ok(pw.pause === 1, 'and the next one starts again at one second');
   B.keys.space = true;
   ok(runUntil(() => pw.state === 'aboard'), 'and the job still gets finished');
   B.keys.space = false;

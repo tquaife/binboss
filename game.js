@@ -13,7 +13,9 @@ const PICKUP_TIME = 0.35, EMPTY_TIME = 0.9, PUTDOWN_TIME = 0.35;
 // Recycling day: bags one worker can carry, and the furthest they go from one house to the next for another.
 const MAX_BAGS = 2, NEXT_HOUSE = 60;
 const READY_TIME = 1.5;
-const PAUSE_TIME = 1;       // how long a worker stands still if called while already outside
+// How long a worker stands still if called while already outside, how much each further call adds
+// before they set off again, and the longest it can come to.
+const PAUSE_TIME = 1, PAUSE_MORE = 0.5, PAUSE_MAX = 6;
 const DOCK_BACK = 17;     // distance behind the lorry centre where crew get on/off
 const LORRY_NOSE = 13;    // distance from the lorry centre to its front bumper
 // The turning circle at the end of a cul-de-sac: its tarmac, the circle the lorry drives
@@ -1639,7 +1641,7 @@ function freshState(mode, team = null, binSeed = newBinSeed(), recycling = false
       atDock: false, moving: false, face: 1,
       over: false,                 // on top of a bridge, rather than under it
       helper: null, asked: false,  // with a large bin: who has come to help, and whether the player has been told
-      pause: 0,                    // seconds left standing still, see dispatch
+      pause: 0, pauseTotal: 0,     // seconds left standing still, and how long this pause is in all: see dispatch
       emptied: 0, timeOut: 0, timesPaused: 0,      // for the play-test file
     })),
     binSeed,
@@ -1770,7 +1772,11 @@ function dispatch(id) {
   const w = G.workers[id];
   if (!w) { flash(`YOU HAVE NO WORKER ${id + 1}`); sfx('err'); return false; }
   if (w.state !== 'aboard') {                 // a penalty for hammering the number keys
-    w.pause = PAUSE_TIME;
+    if (w.pause <= 0) w.pause = w.pauseTotal = PAUSE_TIME;
+    else {                                    // still standing there from the last one
+      const more = Math.min(PAUSE_MORE, PAUSE_MAX - w.pauseTotal);
+      w.pause += more; w.pauseTotal += more;
+    }
     w.timesPaused++;
     flash(`WORKER ${id + 1} IS BUSY`);
     sfx('err');
