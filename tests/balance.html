@@ -20,6 +20,7 @@ const ROUTES = [
   ['in a a2 c2 c b b2 d2 d out', 'in a b b2 d2 d c c2 a2 a b c d out', 'in a b c d out'],
   ['in a3 a2 a1 b1 b2 b3 c3 c2 c1 out', 'in a3 b3 c3 c2 b2 a2 a1 b1 c1 out',
    'in a3 a2 b2 b3 c3 c2 c1 out', 'in a3 a2 a1 b1 c1 out'],
+  ['in a p q r t s q r t u c out', 'in a c u t s q p a c out', 'in a p q s t u c out', 'in a p q r t u c out', 'in a c out'],
 ][level.map].map(r => r.split(' '));
 // Habits: stop every `gap` px if there is a bin within `reach`; `rush` drives on while
 // crew are still out, instead of waiting for them.
@@ -54,13 +55,16 @@ function play(team, route, { gap, reach, rush }) {
       // only look for work again when something has changed: the search is the slow part
       const now = G.lorry.s + G.workers.map(w => w.state).join();
       let sent = false;
+      // a large bin waiting at the lorry: send whoever is on board to help
+      const spare = B.needsHelp() && G.workers.find(w => w.state === 'aboard');
+      if (spare) sent = B.dispatch(spare.id);
       if (now !== seen) {
         seen = now;
         for (const w of G.workers) if (target(w)) sent = B.dispatch(w.id) || sent;
       }
       if (parked && !sent) {
         const out = G.workers.filter(w => w.state !== 'aboard'), dock = B.dockPoint(0);
-        const near = w => (w.state === 'toLorry' || w.state === 'toHome') && Math.hypot(w.x - dock.x, w.y - dock.y) < 40;
+        const near = w => ['toLorry', 'toHome', 'help'].includes(w.state) && Math.hypot(w.x - dock.x, w.y - dock.y) < 40;
         // when rushing with everyone out, stay while there is still more to fetch here
         const busy = () => out.some(near) || (out.length === G.workers.length && moreHere());
         if (!out.length || (rush && !busy())) parked = false;

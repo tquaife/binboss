@@ -19,6 +19,13 @@ const LORRY_NOSE = 13;    // distance from the lorry centre to its front bumper
 // The turning circle at the end of a cul-de-sac: its tarmac, the circle the lorry drives
 // round, and the bend that takes it from the middle of the road out on to that circle.
 const BULB_R = 26, TURN_R = 14, SWING_R = 16;
+// Reversing: how fast compared with going forward, and the time from one beep to the next.
+const REVERSE = 0.3, BEEP_EVERY = 0.5;
+// Traffic lights at crossroads: red (the last part of it with amber) while the other road has
+// green (the last part of it amber), then the other way round.
+const RED_TIME = 6, AMBER_TIME = 1;
+// Shops put out one or two large bins, which take two workers to empty and longer to tip.
+const TWO_SHOPS = 0.2, TWO_BINS = 0.3, BIG_TIP = 1.5;
 const TURN_IN = Math.sqrt(TURN_R * TURN_R + 2 * TURN_R * SWING_R);   // the turn starts this far before the centre
 const STEP = 1 / 60;
 
@@ -30,6 +37,7 @@ const C = {
   hud: '#111', white: '#f4f4f4', grey: '#8a8f98', orange: '#ff9800', yellow: '#ffd54f',
   green: '#66d266', red: '#ff5a4e', black: '#111',
 };
+const DRIVER_COLOUR = '#f4f4f4';
 const CREW_COLOURS = ['#e53935', '#1e88e5', '#fdd835', '#b04fd6'];
 const ROOFS = [
   { light: '#b5533c', mid: '#97412d', dark: '#6e2d1f' },
@@ -48,7 +56,9 @@ function rng(seed) {
 // starts at node `in` and the round ends at node `out`. Nodes where two roads meet are
 // corners (followed automatically); three or more make a junction (steered by indicator).
 // A node with only one road, other than `in` and `out`, is the centre of a cul-de-sac's
-// turning circle: the lorry drives round it and comes back out.
+// turning circle: the lorry drives round it and comes back out. Four roads make a crossroads,
+// with traffic lights. Roads that cross where there is no node need an entry in `bridges`:
+// [x, y, which of them goes over the top, 'across' or 'down'].
 const MAPS = [
   buildMap({
     name: 'U-SHAPED STREET',
@@ -208,6 +218,43 @@ const MAPS = [
             [10, 14], [30, 14], [8, 60], [10, 100], [8, 146], [12, 180], [8, 220],
             [308, 24], [312, 70], [306, 104], [312, 150], [306, 186], [288, 222], [310, 226]],
   }),
+  buildMap({
+    name: 'TWO BRIDGES',
+    roadHalf: 12, bandHalf: 18,
+    holdBack: 48,
+    // The main road goes over the first side road it meets and under the second. The map looks
+    // the same turned upside down.
+    nodes: {
+      in: [-16, 120], a: [50, 120], c: [270, 120], out: [336, 120],
+      p: [50, 200], q: [114, 200], r: [206, 200],      // bottom street
+      s: [114, 40], t: [206, 40], u: [270, 40],        // top street
+    },
+    roads: ['in a', 'a c', 'c out', 'a p', 'p q', 'q r', 'q s', 'r t', 's t', 't u', 'u c'],
+    bridges: [[114, 120, 'across'], [206, 120, 'down']],
+    seed: 6, binChance: 0.7,
+    garden: { left: 3, right: 3, up: 3, down: 3 },
+    addHouses(add) {
+      const both = (x, y, w, h, face, bx, by) => {     // a house, and its twin the other way up
+        add(x, y, w, h, face, bx, by);
+        add(W - x - w, MAP_H - y - h, w, h, { down: 'up', up: 'down', left: 'right', right: 'left' }[face], W - bx, MAP_H - by);
+      };
+      for (let i = 0; i < 7; i++) both(98 + 27 * i, 2, 22, 17, 'down', 109 + 27 * i, 25);   // top street, outer side
+      for (const x of [135, 163, 227]) both(x, 61, 22, 17, 'up', x + 11, 55);               // and inner side
+      for (const x of [12, 38, 64, 135, 163, 227]) both(x, 82, 22, 17, 'down', x + 11, 105);  // main road
+      for (const y of [30, 52]) {
+        both(73, y, 20, 18, 'right', 99, y + 9);       // the side road under the bridge
+        both(291, y, 20, 18, 'left', 285, y + 9);      // the end of the top street
+      }
+    },
+    dashesDown: [[114, 58, 44], [114, 138, 44], [206, 58, 44], [206, 138, 44], [270, 58, 44], [50, 138, 44]],
+    dashesAcross: [[68, 120, 30], [134, 120, 54], [224, 120, 30], [132, 40, 56], [224, 40, 30], [68, 200, 30], [132, 200, 56]],
+    signs: [['IN', 6, 118], ['OUT', 304, 118]],
+    arrows: [[18, 119, 'right'], [290, 119, 'right']],
+    ponds: [[16, 24, 36, 22], [268, 194, 36, 22]],
+    trees: [[10, 10], [34, 12], [60, 14], [82, 12], [60, 36], [8, 58], [32, 62], [56, 66],
+            [310, 230], [286, 228], [260, 226], [238, 228], [260, 204], [312, 182], [288, 178], [264, 174],
+            [302, 12], [316, 80], [18, 228], [4, 160]],
+  }),
 ];
 let mapIndex = 0;
 
@@ -218,6 +265,8 @@ function buildMap(def) {
     const [p, q] = road.split(' ');
     m.links[p].push(q); m.links[q].push(p);
   }
+  m.crossroads = Object.keys(m.nodes).filter(n => m.links[n].length === 4);
+  m.bridges = (m.bridges || []).map(([x, y, over]) => ({ x, y, across: over === 'across', road: m.roadHalf, band: m.bandHalf }));
   m.roadRects = m.roads.map(r => roadRect(m, r, m.roadHalf));
   m.bandRects = m.roads.map(r => roadRect(m, r, m.bandHalf));
   // turning circles: centre, the direction the road runs in, and radii with and without pavement
@@ -260,13 +309,24 @@ function heading(m, from, to) {
 const isJunction = (m, node) => m.links[node].length > 2;
 function isDeadEnd(m, node) { return m.links[node].length === 1 && node !== 'in' && node !== 'out'; }
 
+// Is (x, y) in the square where two roads cross at bridge `b`, and so on it or under it?
+const atBridge = (b, x, y) => Math.abs(x - b.x) < b.band - 0.01 && Math.abs(y - b.y) < b.band - 0.01;
+
+// The lights for traffic heading east or west (`across`), or else north or south, at time t.
+function signal(across, t) {
+  const at = (t + (across ? RED_TIME : 0)) % (2 * RED_TIME);
+  if (at < RED_TIME) return at < RED_TIME - AMBER_TIME ? 'red' : 'redamber';
+  return at < 2 * RED_TIME - AMBER_TIME ? 'green' : 'amber';
+}
+const isRed = (m, node, dx) => m.crossroads.includes(node) && signal(dx !== 0, G.t).startsWith('red');
+
 // Ways out of `node` for a lorry arriving from `from`: { left, right, straight } (driver's
 // view). It only turns back at the end of a cul-de-sac, and never leaves by the entrance.
-function waysOn(m, from, node) {
+function waysOn(m, from, node, never = 'in') {
   if (isDeadEnd(m, node)) return { straight: from };
   const h = heading(m, from, node), ways = {};
   for (const next of m.links[node]) {
-    if (next === from || next === 'in') continue;
+    if (next === from || next === never) continue;
     const o = heading(m, node, next);
     const cross = h.dx * o.dy - h.dy * o.dx;      // y points down, so positive is a right turn
     ways[cross > 0 ? 'right' : cross < 0 ? 'left' : 'straight'] = next;
@@ -274,13 +334,22 @@ function waysOn(m, from, node) {
   return ways;
 }
 
+// The same for a lorry reversing along `seg` to where it starts. The driver still faces forwards,
+// so left and right swap over. It can back up to the entrance, but not out of the exit.
+function waysBack(m, seg) {
+  const { left: right, right: left, straight } = waysOn(m, seg.to, seg.from, 'out');
+  return { ...(left && { left }), ...(right && { right }), ...(straight && { straight }) };
+}
+
 // Inside corners of a set of joined rectangles: points where exactly one of the four
-// quadrants around them is off the street. (ox, oy) points into that quadrant.
-function insideCorners(rects) {
+// quadrants around them is off the street. (ox, oy) points into that quadrant. Roads don't
+// join at a bridge, so there are none there.
+function insideCorners(rects, bridges) {
   const inside = (x, y) => rects.some(r => x > r[0] && x < r[2] && y > r[1] && y < r[3]);
   const corners = [];
   const xs = new Set(rects.flatMap(r => [r[0], r[2]])), ys = new Set(rects.flatMap(r => [r[1], r[3]]));
   for (const x of xs) for (const y of ys) {
+    if (bridges.some(b => Math.abs(x - b.x) <= b.band && Math.abs(y - b.y) <= b.band)) continue;
     const off = [[-1, -1], [1, -1], [-1, 1], [1, 1]].filter(([i, j]) => !inside(x + i, y + j));
     if (off.length === 1) corners.push({ x, y, ox: off[0][0], oy: off[0][1] });
   }
@@ -290,13 +359,31 @@ function insideCorners(rects) {
 // ---------------------------------------------------------------- walking routes
 // Crew can walk anywhere on the roads and pavements. The shortest walk is either a
 // straight line or bends only at the inside corners of the streets, which include the two
-// where a road opens out into a turning circle.
+// where a road opens out into a turning circle. A point at a bridge has `over`: true on top of
+// it, false underneath. The only way from one to the other is round by the streets.
 function buildNav(m) {
   const rects = m.bandRects;
   // small local copies: reading them through `m` in clear() is many times slower
   const rounds = m.bulbs.map(o => ({ x: o.x, y: o.y, r: o.band }));
+  const bridges = m.bridges;
+  // A straight line across the square at a bridge has to come and go by the same road.
+  function keepsLevel(b, p, q) {
+    const half = b.band - 0.01, dx = q.x - p.x, dy = q.y - p.y;
+    let t0 = 0, t1 = 1, from = null, to = null;            // the road it comes in and goes out by
+    for (const [at, d, across] of [[p.x - b.x, dx, true], [p.y - b.y, dy, false]]) {
+      if (Math.abs(d) < 1e-9) { if (Math.abs(at) >= half) return true; continue; }
+      const u = (-half - at) / d, v = (half - at) / d, lo = Math.min(u, v), hi = Math.max(u, v);
+      if (lo > t0) { t0 = lo; from = across; }
+      if (hi < t1) { t1 = hi; to = across; }
+    }
+    if (t1 - t0 < 1e-9) return true;
+    if (from === null) from = !!p.over === b.across;
+    if (to === null) to = !!q.over === b.across;
+    return from === to;
+  }
   // Is the straight line from a to b entirely on the streets?
   function clear(a, b) {
+    for (const o of bridges) if (!keepsLevel(o, a, b)) return false;
     const E = 0.01, spans = [];
     for (const r of rects) {
       let t0 = 0, t1 = 1;
@@ -323,10 +410,10 @@ function buildNav(m) {
   }
 
   // The turning points sit 2px out from the inside corners so crew don't brush the gardens.
-  const corners = insideCorners(rects).map(c => ({ x: c.x - 2 * c.ox, y: c.y - 2 * c.oy }));
+  const corners = insideCorners(rects, m.bridges).map(c => ({ x: c.x - 2 * c.ox, y: c.y - 2 * c.oy, over: false }));
   for (const o of m.bulbs) for (const side of [-1, 1]) {
     const back = Math.sqrt(o.band ** 2 - m.bandHalf ** 2) - 2, out = side * (m.bandHalf - 2);
-    corners.push({ x: o.x - o.dx * back + o.dy * out, y: o.y - o.dy * back - o.dx * out });
+    corners.push({ x: o.x - o.dx * back + o.dy * out, y: o.y - o.dy * back - o.dx * out, over: false });
   }
 
   // All-pairs shortest walks between corners (Floyd-Warshall).
@@ -340,7 +427,10 @@ function buildNav(m) {
     if (D[i][k] + D[k][j] < D[i][j] - 1e-9) { D[i][j] = D[i][k] + D[k][j]; via[i][j] = via[i][k]; }
 
   // Shortest walk from a to b: its length and the points to pass through, ending with b.
-  return function walk(a, b) {
+  // The points are copied so that clear() always sees the same kind of object, which is much faster.
+  const point = p => ({ x: p.x, y: p.y, over: !!p.over });
+  return function walk(from0, to0) {
+    const a = point(from0), b = point(to0);
     const straight = { dist: gap(a, b), pts: [b] };
     if (clear(a, b)) return straight;
     const starts = [], ends = [];
@@ -385,21 +475,47 @@ function turnRound({ x, y, dx, dy }) {
 // lorry's position is still a single distance `s`, and the crew's spot behind it follows
 // the way it really came. There is one segment per road; leaving a cul-de-sac, the segment
 // starts with the turn (`turn`), and the straight part begins at (ax, ay) after it.
+// Reversing takes roads off the end again, and can put a different one behind the lorry.
 function newRoute(m) {
+  function segment(from, to, start) {
+    const h = heading(m, from, to);
+    let [ax, ay] = m.nodes[from], [bx, by] = m.nodes[to], turn = null;
+    if (isDeadEnd(m, from)) {
+      turn = turnRound({ x: ax, y: ay, dx: -h.dx, dy: -h.dy });
+      ax += h.dx * TURN_IN; ay += h.dy * TURN_IN;
+    }
+    if (isDeadEnd(m, to)) { bx -= h.dx * TURN_IN; by -= h.dy * TURN_IN; }
+    const len = Math.hypot(bx - ax, by - ay) + (turn ? turn.len : 0);
+    return { ax, ay, ...h, len, start, turn, from, to };
+  }
   const route = {
     segs: [], total: 0, from: null, to: 'in',
+    passed: [],                      // every node in order, there and back, ending with the one ahead
+    note(...nodes) { for (const n of nodes) if (route.passed.at(-1) !== n) route.passed.push(n); },
+    update() {
+      const last = route.segs.at(-1);
+      route.from = last.from; route.to = last.to; route.total = last.start + last.len;
+    },
     extend(next) {
-      const h = heading(m, route.to, next);
-      let [ax, ay] = m.nodes[route.to], [bx, by] = m.nodes[next], turn = null;
-      if (isDeadEnd(m, route.to)) {
-        turn = turnRound({ x: ax, y: ay, dx: -h.dx, dy: -h.dy });
-        ax += h.dx * TURN_IN; ay += h.dy * TURN_IN;
+      route.segs.push(segment(route.to, next, route.total));
+      route.update();
+      route.note(route.from, route.to);
+    },
+    // Reversing: the road behind segment i is now the one from `next`...
+    backOnto(i, next) {
+      const { from, start } = route.segs[i];
+      if (i && route.segs[i - 1].from === next) return;        // the way it came
+      const seg = segment(next, from, 0);
+      seg.start = start - seg.len;
+      route.segs.splice(0, i, seg);
+    },
+    // ...and roads the lorry has backed out of are dropped.
+    retreat(s) {
+      while (route.segs.length > 1 && s < route.segs.at(-1).start) {
+        route.segs.pop();
+        route.update();
+        route.note(route.to, route.from);
       }
-      if (isDeadEnd(m, next)) { bx -= h.dx * TURN_IN; by -= h.dy * TURN_IN; }
-      const len = Math.hypot(bx - ax, by - ay) + (turn ? turn.len : 0);
-      route.segs.push({ ax, ay, ...h, len, start: route.total, turn, to: next });
-      route.total += len;
-      route.from = route.to; route.to = next;
     },
     // Position and heading at distance s along the route (extrapolates past both ends).
     pointAt(s) {
@@ -507,7 +623,7 @@ function drawSprite(ctx, rows, x, y, pal) {
 function rect(ctx, x, y, w, h, colour) { ctx.fillStyle = colour; ctx.fillRect(x, y, w, h); }
 
 // ---------------------------------------------------------------- classic skin
-function renderBackground(m) {
+function classicGround(m) {
   const cv = document.createElement('canvas');
   cv.width = W; cv.height = MAP_H;
   const g = cv.getContext('2d');
@@ -547,6 +663,7 @@ function renderBackground(m) {
   for (const [x, y, len] of m.dashesDown) for (let i = 0; i < len; i += 8) rect(g, x - 1, y + i, 2, 4, C.dash);
   for (const [x, y, len] of m.dashesAcross) for (let i = 0; i < len; i += 8) rect(g, x + i, y - 1, 4, 2, C.dash);
   for (const [x, y] of giveWayMarks(m)) rect(g, x, y, 2, 2, C.dash);
+  for (const line of stopLines(m)) rect(g, ...line, C.dash);
   for (const [txt, x, y] of m.signs) drawText(g, txt, x, y, C.dash);
   for (const [x, y, way] of m.arrows) {
     if (way === 'right') rect(g, x, y, 8, 2, C.dash);
@@ -563,8 +680,52 @@ function renderBackground(m) {
     rect(g, x + 4, y + 4, 8, 1, C.waterLight); rect(g, x + 18, y + 12, 10, 1, C.waterLight);
   }
   for (const [x, y] of m.trees) drawTree(g, x, y);
-  for (const h of m.houses) drawHouse(g, h);
   return cv;
+}
+
+// The bridges' decks, drawn over whatever is passing underneath.
+function classicDecks(m) {
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = MAP_H;
+  const g = cv.getContext('2d');
+  for (const { x, y, across, band, road } of m.bridges) {
+    // u runs along the bridge and v across it, from its middle
+    const part = (u, v, w, h, colour) => (across ? rect(g, x + u, y + v, w, h, colour) : rect(g, x + v, y + u, h, w, colour));
+    const half = band + 3;
+    g.globalAlpha = 0.45;
+    if (across) rect(g, x - band, y + band + 2, 2 * band, 4, C.black);
+    else rect(g, x + band + 2, y - band, 4, 2 * band, C.black);
+    g.globalAlpha = 1;
+    part(-half, -band, 2 * half, 2 * band, C.pave);
+    for (let u = -half + 5; u < half; u += 8) part(u, -band, 1, 2 * band, C.paveLine);
+    part(-half, -road - 1, 2 * half, 2 * road + 2, C.kerb);
+    part(-half, -road, 2 * half, 2 * road, C.road);
+    for (let u = -16; u < 16; u += 8) part(u, -1, 4, 2, C.dash);
+    for (const v of [-band - 3, band]) {                 // brick parapets
+      part(-half, v, 2 * half, 3, C.brick);
+      part(-half, v + 1, 2 * half, 1, '#c26a52');
+    }
+  }
+  return cv;
+}
+
+// The houses, some of them shops today.
+function classicBuildings(g, m, shops) {
+  for (const h of m.houses) if (!shops.includes(h)) drawHouse(g, h);
+  for (const { x, y, w, h, face } of shops) {
+    const down = face === 'down', up = face === 'up', cx = x + Math.floor(w / 2), cy = y + Math.floor(h / 2);
+    const gap = m.garden[face];                          // paved as far as the street
+    rect(g, x - (face === 'left' ? gap : 0), y - (up ? gap : 0), w + (up || down ? 0 : gap), h + (up || down ? gap : 0), C.pave);
+    rect(g, x + 2, y + 2, w, h, C.shadow);
+    rect(g, x, y, w, h, '#4d4f57'); rect(g, x + 1, y + 1, w - 2, h - 2, '#8f939d');
+    for (let i = 0; i < (up || down ? w : h); i++) {     // striped awning
+      const c = Math.floor(i / 2) % 2 ? C.white : '#d32f2f';
+      if (up || down) rect(g, x + i, down ? y + h - 1 : y - 2, 1, 3, c);
+      else rect(g, face === 'right' ? x + w - 1 : x - 2, y + i, 3, 1, c);
+    }
+    rect(g, cx - 9, cy - 5, 18, 9, '#123a7a'); rect(g, cx - 9, cy - 5, 18, 1, C.yellow); rect(g, cx - 9, cy + 3, 18, 1, C.yellow);
+    bitmapText(g, 'SHOP', cx - 7, cy - 3, C.white, 1);
+  }
 }
 
 // The dotted line across the driver's side wherever the lorry can't go straight on:
@@ -583,6 +744,23 @@ function giveWayMarks(m) {
     }
   }
   return marks;
+}
+
+// The solid line across the driver's side at a crossroads: rectangles.
+function stopLines(m) {
+  return m.crossroads.flatMap(node => m.links[node].filter(from => from !== 'out').map(from => {
+    const h = heading(m, from, node), [x, y] = m.nodes[node], back = m.roadHalf + 2, wide = m.roadHalf - 2;
+    const cx = x - h.dx * back + h.dy * (1 + wide / 2), cy = y - h.dy * back - h.dx * (1 + wide / 2);
+    return h.dx ? [cx - 1, cy - wide / 2, 2, wide] : [cx - wide / 2, cy - 1, wide, 2];
+  }));
+}
+
+// The traffic lights: one for each way in, on the pavement at the driver's left.
+function signalPosts(m) {
+  return m.crossroads.flatMap(node => m.links[node].filter(from => from !== 'out').map(from => {
+    const h = heading(m, from, node), [x, y] = m.nodes[node], back = m.roadHalf + 4, out = m.roadHalf + 3;
+    return { x: x - h.dx * back + h.dy * out, y: y - h.dy * back - h.dx * out, across: h.dx !== 0 };
+  }));
 }
 
 function drawTree(g, x, y) {
@@ -626,6 +804,9 @@ function drawHouse(g, h) {
   if (face === 'up') rect(g, cx - 2, y, 4, 1, C.door);
 }
 
+// Both rear indicators flash while the lorry reverses, unless it is indicating a turn.
+const reversingLamps = () => G.lorry.reversing && !G.lorry.stopped && !G.lorry.indicator && blinkOn();
+const crewColour = w => w.colour || CREW_COLOURS[w.id];
 const blinkOn = () => Math.floor(G.t * 5) % 2 === 0;
 
 function drawClassicLorry() {
@@ -649,19 +830,43 @@ function drawClassicLorry() {
     const y = G.lorry.indicator === 'left' ? -9 : 6;
     for (const x of [10, -14]) { rect(ctx, x, y, 4, 3, '#ff9100'); rect(ctx, x + 1, y + 1, 2, 1, '#fff3c4'); }
   }
+  if (reversingLamps()) {
+    for (const y of [-9, 6]) { rect(ctx, -14, y, 4, 3, '#ff9100'); rect(ctx, -13, y + 1, 2, 1, '#fff3c4'); }
+    rect(ctx, -14, -2, 1, 4, C.white);
+  }
   ctx.restore();
 }
 
 const classic = {
   smooth: false,
   snap: Math.round,
-  background: renderBackground,
+  ground: classicGround,
+  buildings: classicBuildings,
+  decks: classicDecks,
   lorry: drawClassicLorry,
   bin(x, y, full) { drawSprite(ctx, full ? BIN_FULL : BIN_EMPTY, Math.round(x) - 3, Math.round(y) - 4, BIN_PAL); },
+  bigBin(x, y, full, blue) {
+    x = Math.round(x); y = Math.round(y);
+    const [light, mid, dark] = blue ? ['#6aa9ff', '#1f66c8', '#123f80'] : ['#ff7a6e', '#d62b22', '#8c1712'];
+    rect(ctx, x - 5, y + 3, 2, 2, C.black); rect(ctx, x + 3, y + 3, 2, 2, C.black);
+    rect(ctx, x - 5, y - 2, 10, 5, mid); rect(ctx, x + 3, y - 2, 2, 5, dark);
+    rect(ctx, x - 4, y, 7, 1, dark);
+    if (full) { rect(ctx, x - 3, y - 5, 3, 2, C.white); rect(ctx, x + 1, y - 5, 2, 2, C.yellow); }
+    rect(ctx, x - 6, y - 4, 12, 2, dark); rect(ctx, x - 6, y - 4, 11, 1, light);
+  },
+  signal(x, y, state) {
+    x = Math.round(x); y = Math.round(y);
+    rect(ctx, x, y - 3, 1, 4, '#555');
+    rect(ctx, x - 2, y - 13, 5, 11, C.white); rect(ctx, x - 1, y - 12, 3, 9, C.black);
+    rect(ctx, x, y - 11, 1, 1, '#5a1b17'); rect(ctx, x, y - 8, 1, 1, '#5a3d00'); rect(ctx, x, y - 5, 1, 1, '#14421a');
+    if (state.startsWith('red')) rect(ctx, x - 1, y - 12, 3, 3, C.red);
+    if (state.endsWith('amber')) rect(ctx, x - 1, y - 9, 3, 3, C.orange);
+    if (state === 'green') rect(ctx, x - 1, y - 6, 3, 3, C.green);
+  },
   bag(x, y, full) { drawSprite(ctx, full ? BAG : BAG_FLAT, Math.round(x) - 2, Math.round(y) - (full ? 3 : 0), BAG_PAL); },
   worker(w) {
     const frame = w.moving && Math.floor(G.t * 8) % 2 ? WORKER_B : WORKER_A;
-    const pal = { H: CREW_COLOURS[w.id], S: '#f1c27d', O: '#ff8f00', Y: '#fff59d', D: '#263238', K: '#111' };
+    const pal = { H: crewColour(w), S: '#f1c27d', O: '#ff8f00', Y: '#fff59d', D: '#263238', K: '#111' };
     drawSprite(ctx, frame, Math.round(w.x) - 2, Math.round(w.y) - 6, pal);
   },
   badge(id, x, y, onHud) {
@@ -743,13 +948,13 @@ const modern = (() => {
   // ---- streets
   // Fill a set of joined road rectangles, rounding the outside corners (radius `outer`) and
   // the inside ones (radius `inner`). `grow` pushes the whole outline outwards.
-  function fillStreets(g, rects, grow, outer, inner, fill) {
+  function fillStreets(g, m, rects, grow, outer, inner, fill) {
     g.fillStyle = fill;
     g.beginPath();
     for (const [x0, y0, x1, y1] of rects)
       g.roundRect(x0 - grow, y0 - grow, x1 - x0 + 2 * grow, y1 - y0 + 2 * grow, outer + grow);
     g.fill();
-    for (const { x, y, ox, oy } of insideCorners(rects)) {
+    for (const { x, y, ox, oy } of insideCorners(rects, m.bridges)) {
       const cx = x + ox * grow, cy = y + oy * grow, r = inner - grow;
       g.beginPath();
       g.moveTo(cx - ox, cy - oy);
@@ -791,9 +996,9 @@ const modern = (() => {
   function pavementLayer(m) {
     return layer(g => {
       const r = rng(5);
-      fillStreets(g, m.bandRects, 0, 14, 5, '#a9a59d');
+      fillStreets(g, m, m.bandRects, 0, 14, 5, '#a9a59d');
       fillBulbs(g, m, o => o.band, m.bandHalf, 0, 6, '#a9a59d');
-      fillStreets(g, m.bandRects, -0.5, 14, 5, '#cbc7be');
+      fillStreets(g, m, m.bandRects, -0.5, 14, 5, '#cbc7be');
       fillBulbs(g, m, o => o.band, m.bandHalf, -0.5, 6, '#cbc7be');
       g.globalCompositeOperation = 'source-atop';
       for (let y = 0; y < MAP_H; y += 4) for (let x = 0; x < W; x += 4) {
@@ -810,11 +1015,11 @@ const modern = (() => {
   function roadLayer(m) {
     return layer(g => {
       const r = rng(9);
-      fillStreets(g, m.roadRects, 1, 8, 7, '#e4e1d9');         // kerb stones
+      fillStreets(g, m, m.roadRects, 1, 8, 7, '#e4e1d9');         // kerb stones
       fillBulbs(g, m, o => o.road, m.roadHalf, 1, 12, '#e4e1d9');
-      fillStreets(g, m.roadRects, 0, 8, 7, '#34363c');         // gutter
+      fillStreets(g, m, m.roadRects, 0, 8, 7, '#34363c');         // gutter
       fillBulbs(g, m, o => o.road, m.roadHalf, 0, 12, '#34363c');
-      fillStreets(g, m.roadRects, -0.9, 8, 7, '#53565e');      // tarmac
+      fillStreets(g, m, m.roadRects, -0.9, 8, 7, '#53565e');      // tarmac
       fillBulbs(g, m, o => o.road, m.roadHalf, -0.9, 12, '#53565e');
       g.globalCompositeOperation = 'source-atop';
       const inner = (x, y) => m.roadRects.some(b => x > b[0] + 2 && x < b[2] - 2 && y > b[1] + 2 && y < b[3] - 2)
@@ -842,6 +1047,7 @@ const modern = (() => {
     for (const [x, y, len] of m.dashesDown) for (let i = 0; i < len; i += 8) box(g, x - 0.6, y + i, 1.2, 4.4, 0.4, paint);
     for (const [x, y, len] of m.dashesAcross) for (let i = 0; i < len; i += 8) box(g, x + i, y - 0.6, 4.4, 1.2, 0.4, paint);
     for (const [x, y] of giveWayMarks(m)) box(g, x + 0.1, y + 0.1, 1.8, 1.8, 0.4, paint);
+    for (const [x, y, w, h] of stopLines(m)) box(g, x, y, w, h, 0.3, paint);
     for (const [txt, x, y] of m.signs) drawText(g, txt, x, y, paint);
     for (const [x, y, way] of m.arrows) {
       g.save();
@@ -1074,6 +1280,63 @@ const modern = (() => {
     return '#' + [1, 3, 5].map(i => Math.round(Math.max(0, Math.min(255, parseInt(hex.substr(i, 2), 16) + d))).toString(16).padStart(2, '0')).join('');
   }
 
+  // ---- shops
+  function drawShop(g, { x, y, w, h, face, garden }) {
+    const cx = x + w / 2, cy = y + h / 2;
+    const angle = { down: 0, left: Math.PI / 2, up: Math.PI, right: -Math.PI / 2 }[face];
+    const wide = face === 'up' || face === 'down' ? w : h, deep = face === 'up' || face === 'down' ? h : w;
+    g.save();
+    g.translate(cx, cy);
+    g.rotate(angle);                                           // the front is now at the bottom, as for the houses
+    box(g, -wide / 2, deep / 2 - 3, wide, garden + 3, 0.4, '#bdb8ae');
+    g.fillStyle = 'rgba(70,60,50,0.25)';
+    for (let u = -wide / 2 + 3; u < wide / 2; u += 3) g.fillRect(u, deep / 2, 0.25, garden);
+    shadowed(g, 1.6, () => box(g, -wide / 2, -deep / 2, wide, deep, 0.8, '#6d6a66'));
+    box(g, -wide / 2 + 0.7, -deep / 2 + 0.7, wide - 1.4, deep - 1.4, 0.5, '#a9a7a2');      // flat roof inside a low wall
+    box(g, -wide / 2 + 1.3, -deep / 2 + 1.3, wide - 2.1, deep - 2.1, 0.4, '#bdbbb5');
+    for (const u of [-wide / 2 + 4, wide / 2 - 4]) {           // air conditioning
+      box(g, u - 1.5, -deep / 2 + 1.6, 3, 2.2, 0.3, '#e6e8ea'); disc(g, u, -deep / 2 + 2.7, 0.8, '#7c858d');
+    }
+    shadowed(g, 0.8, () => box(g, -wide / 2, deep / 2 - 1.2, wide, 3, 0.4, '#b3271e'));
+    const stripes = Math.floor(wide / 2);
+    for (let i = 0; i < stripes; i++)
+      box(g, -wide / 2 + (i * wide) / stripes, deep / 2 - 1.2, wide / stripes, 3, 0.3, i % 2 ? '#fbf7ee' : '#d8352a');
+    g.restore();
+    // the sign is always the right way up
+    const sw = Math.min(w - 0.6, 18.4);
+    shadowed(g, 0.7, () => box(g, cx - sw / 2, cy - 4.4, sw, 8.6, 1, '#f5c93a'));
+    box(g, cx - sw / 2 + 0.6, cy - 3.8, sw - 1.2, 7.4, 0.7, '#14458f');
+    drawText(g, 'SHOP', cx - textWidth('SHOP') / 2, cy - 2.6, '#ffffff');
+  }
+
+  // ---- bridges
+  function deckLayer(m) {
+    return layer(g => {
+      for (const { x, y, across, band, road } of m.bridges) {
+        const half = band + 3;
+        g.save();
+        g.translate(x, y);
+        if (!across) g.rotate(Math.PI / 2);
+        shadowed(g, 3, () => g.fillRect(-band, -band - 2, 2 * band, 2 * band + 4));
+        box(g, -half, -band, 2 * half, 2 * band, 0, '#cbc7be');
+        g.fillStyle = 'rgba(95,88,78,0.28)';
+        for (let u = -half + 1; u < half; u += 4) g.fillRect(u, -band, 0.25, 2 * band);
+        for (const v of [-band + 3, band - 3]) g.fillRect(-half, v, 2 * half, 0.25);
+        box(g, -half, -road - 1, 2 * half, 2 * road + 2, 0, '#e4e1d9');
+        box(g, -half, -road, 2 * half, 2 * road, 0, '#34363c');
+        box(g, -half, -road + 0.9, 2 * half, 2 * road - 1.8, 0, '#575a62');
+        for (const u of [-band, band - 0.6]) box(g, u, -road, 0.6, 2 * road, 0, '#3b3d43');     // where the deck starts
+        for (let u = -16; u < 16; u += 8) box(g, u, -0.6, 4.4, 1.2, 0.4, 'rgba(246,244,236,0.88)');
+        for (const v of [-band - 2.6, band]) {                 // stone parapets with piers
+          shadowed(g, 0.8, () => box(g, -half, v, 2 * half, 2.6, 0.5, '#8f7f6b'));
+          box(g, -half, v + 0.4, 2 * half, 1.5, 0.4, '#d3c4ab');
+          for (const u of [-half, -1.6, half - 3.2]) { box(g, u, v - 0.4, 3.2, 3.4, 0.5, '#a5947d'); box(g, u + 0.5, v + 0.1, 2.2, 2.2, 0.4, '#e6d9c2'); }
+        }
+        g.restore();
+      }
+    });
+  }
+
   // ---- moving things
   function drawLorry() {
     const L = G.lorry, p = G.route.pointAt(L.s), tail = G.route.pointAt(L.s - 14);
@@ -1111,6 +1374,11 @@ const modern = (() => {
         box(ctx, x - 1.6, y - 1, 3.2, 2, 0.9, '#ffb52e'); box(ctx, x - 0.8, y - 0.5, 1.6, 1, 0.5, '#fff6d8');
       }
     }
+    if (L.reversing && !L.stopped) for (const y of [-3.2, 1.8]) box(ctx, -13.7, y, 0.9, 1.4, 0.3, '#ffffff');   // reversing lights
+    if (reversingLamps()) for (const y of [-6.4, 6.4]) {
+      disc(ctx, -13, y, 6, rad(ctx, -13, y, 6, 'rgba(255,150,0,0.95)', 'rgba(255,150,0,0)'));
+      box(ctx, -14.2, y - 1.2, 2.6, 2.4, 0.9, '#ffb52e'); box(ctx, -13.7, y - 0.6, 1.4, 1.2, 0.5, '#fff6d8');
+    }
     ctx.restore();
   }
 
@@ -1132,6 +1400,42 @@ const modern = (() => {
     } else {
       box(ctx, x - 3, y - 2.9, 6, 1.6, 0.8, '#33445a'); box(ctx, x - 2.5, y - 2.8, 5, 0.6, 0.3, '#7389a1');
     }
+  }
+
+  // A shop's bin: four castors, a ribbed body narrowing downwards and a wide lipped lid.
+  function drawBigBin(x, y, full, blue) {
+    const [light, base, dark] = blue ? ['#5b9cf0', '#1f63c4', '#123f82'] : ['#ff6a5c', '#d5281f', '#8f1510'];
+    oval(ctx, x + 0.8, y + 4.4, 6, 1.2, 'rgba(20,20,25,0.38)');
+    for (const dx of [-3.7, 3.5]) { disc(ctx, x + dx, y + 4, 1, '#17191c'); disc(ctx, x + dx, y + 4, 0.4, '#c9ced4'); }
+    trace(ctx, [[x - 5.4, y - 2.4], [x + 5.4, y - 2.4], [x + 4.5, y + 3.6], [x - 4.5, y + 3.6]]);
+    ctx.fillStyle = lin(ctx, x - 5.4, 0, x + 5.4, 0, base, light, base, dark); ctx.fill();
+    for (const dy of [-0.6, 1.2]) box(ctx, x - 4.7, y + dy, 9.4, 0.35, 0.1, dark);
+    ctx.strokeStyle = dark; ctx.lineWidth = 0.4;               // the handle at the end
+    ctx.beginPath(); ctx.moveTo(x + 5.2, y - 1.4); ctx.lineTo(x + 6.2, y + 0.6); ctx.lineTo(x + 4.9, y + 0.8); ctx.stroke();
+    if (full) {                                                // bags holding the lid up
+      disc(ctx, x - 2.4, y - 3.4, 1.8, rad(ctx, x - 3, y - 4, 2.4, '#ffffff', '#c3c9cf'));
+      disc(ctx, x + 0.6, y - 3.6, 1.7, rad(ctx, x + 0.1, y - 4.2, 2.3, '#565d66', '#23272c'));
+      disc(ctx, x + 3, y - 3.3, 1.4, '#ffd95a');
+      box(ctx, x - 6.1, y - 3.1, 12.2, 1.3, 0.5, dark); box(ctx, x - 6.1, y - 3.1, 12.2, 0.5, 0.25, light);
+    } else {
+      box(ctx, x - 4.9, y - 4.6, 9.8, 2.4, 1.1, base); box(ctx, x - 4.3, y - 4.4, 3.9, 0.9, 0.4, light); box(ctx, x + 0.5, y - 4.4, 3.9, 0.9, 0.4, light);
+      box(ctx, x - 6.1, y - 3, 12.2, 1.2, 0.5, dark); box(ctx, x - 6.1, y - 3, 12.2, 0.5, 0.25, light);
+    }
+  }
+
+  function drawSignal(x, y, state) {
+    oval(ctx, x + 0.6, y + 0.3, 1.8, 0.7, 'rgba(15,20,25,0.4)');
+    box(ctx, x - 0.4, y - 4, 0.8, 4.3, 0.3, '#5d646b');
+    box(ctx, x - 2.4, y - 13.4, 4.8, 10.4, 1, '#f4f4f0');      // white edge to the board, as in Britain
+    box(ctx, x - 1.9, y - 12.9, 3.8, 9.4, 0.7, '#17191c');
+    const lamp = (dy, on, bright, dull) => {
+      if (on) disc(ctx, x, y + dy, 4, rad(ctx, x, y + dy, 4, bright + 'aa', bright + '00'));
+      disc(ctx, x, y + dy, 1.3, on ? bright : dull);
+      if (on) disc(ctx, x - 0.3, y + dy - 0.3, 0.45, '#ffffff');
+    };
+    lamp(-11.2, state.startsWith('red'), '#ff3b2f', '#4a1714');
+    lamp(-8.2, state.endsWith('amber'), '#ffab1a', '#4a3410');
+    lamp(-5.2, state === 'green', '#35e06a', '#123d1f');
   }
 
   function drawBag(x, y, full) {
@@ -1161,7 +1465,7 @@ const modern = (() => {
   }
 
   function drawWorker(w) {
-    const { x, y } = w, crew = CREW_COLOURS[w.id];
+    const { x, y } = w, crew = crewColour(w);
     const swing = w.moving ? Math.sin(G.t * 13) * 1 : 0;
     oval(ctx, x + 0.5, y + 0.2, 2.7, 1, 'rgba(15,20,25,0.4)');
     box(ctx, x - 1.6, y - 2.6 - Math.max(0, swing) * 0.7, 1.4, 2.8, 0.5, '#2b3a4a');
@@ -1179,7 +1483,7 @@ const modern = (() => {
   return {
     smooth: true,
     snap: v => v,
-    background(m) {
+    ground(m) {
       const pavement = pavementLayer(m), road = roadLayer(m);
       return layer(g => {
         drawGrass(g);
@@ -1187,12 +1491,17 @@ const modern = (() => {
         g.drawImage(road, 0, 0, W, MAP_H);
         drawMarkings(g, m);
         for (const p of m.ponds) drawPond(g, p);
-        for (const h of m.houses) drawHouse(g, h);
-        for (const [x, y] of m.trees) drawTree(g, x, y);
       });
     },
+    buildings(g, m, shops) {
+      for (const h of m.houses) if (shops.includes(h)) drawShop(g, h); else drawHouse(g, h);
+      for (const [x, y] of m.trees) drawTree(g, x, y);
+    },
+    decks: deckLayer,
     lorry: drawLorry,
     bin: drawBin,
+    bigBin: drawBigBin,
+    signal: drawSignal,
     bag: drawBag,
     worker: drawWorker,
     badge(id, x, y, onHud) {
@@ -1253,42 +1562,61 @@ function setSkin(next, scale = 4) {
 }
 
 // ---------------------------------------------------------------- game state
-const keys = { space: false };
+const keys = { space: false, reverse: false };
 let G = null;
 
 const FREE_WORKER = { name: '', speed: WORKER_SPEED, range: Infinity, tip: EMPTY_TIME };
 
-// Where the bins are this time: always the same number on a map, outside houses picked by
-// `seed`, or in the standard layout without one.
-function binSpots(map, seed) {
-  const houses = [...map.houses], count = houses.filter(h => h.hasBin).length;
-  if (seed === null) return houses.filter(h => h.hasBin).map(h => h.spot);
-  const r = rng(seed);
-  for (let i = 0; i < count; i++) {
-    const j = i + Math.floor(r() * (houses.length - i));
-    [houses[i], houses[j]] = [houses[j], houses[i]];
+// What is put out this time, by `seed`, or the standard layout without one: which houses are
+// shops today, the shops' large bins, and the houses with ordinary bins. A large bin takes the
+// place of an ordinary one, so a map always has the same number.
+function binLayout(map, seed) {
+  const usual = map.houses.filter(h => h.hasBin), count = usual.length;
+  let shops, sizes, houses;
+  if (seed === null) {
+    houses = [...usual];
+    shops = houses.splice((count * 3) >> 2, 1);
+    sizes = [2];
+  } else {
+    const all = [...map.houses], r = rng(seed);
+    for (let i = 0; i < count; i++) {
+      const j = i + Math.floor(r() * (all.length - i));
+      [all[i], all[j]] = [all[j], all[i]];
+    }
+    shops = all.slice(0, r() < TWO_SHOPS ? 2 : 1);
+    sizes = shops.map(() => (r() < TWO_BINS ? 2 : 1));
+    houses = all.slice(shops.length, count);
   }
-  return houses.slice(0, count).map(h => h.spot);
+  // two bins stand side by side along the pavement
+  const big = shops.flatMap(({ spot: { x, y }, face }, i) => (sizes[i] === 1 ? [0] : [-6, 6]).map(d =>
+    (face === 'up' || face === 'down' ? { x: x + d, y, big: true } : { x, y: y + d, big: true })));
+  return { shops, big, small: houses.slice(0, count - big.length).map(h => h.spot), count };
 }
 // A new layout every round, except in the tests, which need the same one each time.
 const newBinSeed = () => (window.BINBOSS_TEST ? null : Math.floor(Math.random() * 2 ** 32));
 
 // Recycling day: the same houses put out 1, 2 or 3 bags instead of a bin. Each bag is an item in
 // G.bins of its own. The piles are dealt out from 1, 2, 3, 1, 2, 3... so a map always has the
-// same number of bags. dx, dy: where the bag sits in its pile.
+// same number of bags; `total` is that number, less any large bins, so some piles grow to make up
+// for them. dx, dy: where the bag sits in its pile.
 const PILES = [[[0, 0]], [[-2.4, 0], [2.4, 0]], [[0, -3], [-2.6, 0.8], [2.6, 0.8]]];
-function bagSpots(spots, seed) {
-  const r = rng(((seed || 0) + 1) >>> 0), sizes = spots.map((_, i) => i % 3);
+const pileSize = i => i % 3 + 1;
+const bagCount = houses => Array.from({ length: houses }, (_, i) => pileSize(i)).reduce((a, b) => a + b, 0);
+function bagSpots(spots, seed, total) {
+  const r = rng(((seed || 0) + 1) >>> 0), sizes = spots.map((_, i) => pileSize(i));
   for (let i = sizes.length - 1; i > 0; i--) {
     const j = Math.floor(r() * (i + 1));
     [sizes[i], sizes[j]] = [sizes[j], sizes[i]];
   }
-  return spots.flatMap(({ x, y }, i) => PILES[sizes[i]].map(([dx, dy]) => ({ x, y, dx, dy })));
+  let short = total - bagCount(spots.length);
+  for (let i = 0; short > 0; i++) if (sizes[i] < PILES.length) { sizes[i]++; short--; }
+  return spots.flatMap(({ x, y }, i) => PILES[sizes[i] - 1].map(([dx, dy]) => ({ x, y, dx, dy })));
 }
 
 // `team` is a campaign team { lorry, crew } of indexes; without one it is free play.
 function freshState(mode, team = null, binSeed = newBinSeed(), recycling = false) {
-  const map = MAPS[mapIndex], spots = binSpots(map, binSeed);
+  const map = MAPS[mapIndex], { shops, big, small, count } = binLayout(map, binSeed);
+  const bins = [...big, ...(recycling ? bagSpots(small, binSeed, bagCount(count) - big.length) : small)];
   return {
     map,
     route: newRoute(map),
@@ -1298,23 +1626,30 @@ function freshState(mode, team = null, binSeed = newBinSeed(), recycling = false
     t: 0,
     ready: READY_TIME,
     paused: false,            // touch only: see pauseGame
-    // indicator: null | 'left' | 'right'; waiting: at a junction with no way chosen
-    lorry: { s: 0, stopped: true, indicator: null, waiting: false,
+    // indicator: null | 'left' | 'right'; waiting: at a junction with no way chosen, and the `ways`
+    // there are; atRed: held by a traffic light; beep: seconds to the next reversing beep
+    lorry: { s: 0, stopped: true, indicator: null, waiting: false, ways: {}, atRed: false, reversing: false, beep: 0,
              speed: team ? LORRIES[team.lorry].speed : LORRY_SPEED },
     workers: (team ? team.crew.map(i => CREW[i]) : Array(MAX_CREW).fill(FREE_WORKER)).map((c, id) => ({
       id, name: c.name, speed: c.speed, range: c.range, tip: c.tip, state: 'aboard', x: 0, y: 0, bin: null, bags: [], timer: 0, progress: 0,
       atDock: false, moving: false, face: 1,
+      over: false,                 // on top of a bridge, rather than under it
+      helper: null, asked: false,  // with a large bin: who has come to help, and whether the player has been told
       pause: 0,                    // seconds left standing still, see dispatch
       emptied: 0, timeOut: 0, timesPaused: 0,      // for the play-test file
     })),
     binSeed,
     recycling,
-    // on recycling day, the bags
-    bins: (recycling ? bagSpots(spots, binSeed) : spots).map(({ x, y, dx = 0, dy = 0 }) => ({
-      x, y, dx, dy, full: true, claimedBy: null, carried: false,
+    shops,
+    loader: null,             // the worker whose large bin is being emptied, with nothing else tipped meanwhile...
+    loadNext: false,          // ...or there is one ready, and it goes next
+    // on recycling day, the bags; `big` ones are the shops'
+    bins: bins.map(({ x, y, dx = 0, dy = 0, big: isBig = false }) => ({
+      x, y, dx, dy, big: isBig, full: true, claimedBy: null, carried: false,
     })),
     emptied: 0,
-    timeStopped: 0, timeWaiting: 0,      // lorry held by the player, and stuck at a junction or the exit
+    timeStopped: 0, timeWaiting: 0,      // lorry held by the player, and stuck at a junction, a red light or the exit
+    timeReversing: 0,
     msg: '', msgT: 0,
     result: null,
   };
@@ -1368,8 +1703,34 @@ function isStopped() { return G.lorry.stopped || keys.space; }
 function dockPoint(id) {
   const p = G.route.pointAt(G.lorry.s - DOCK_BACK);
   const off = (id - 1.5) * 3;
-  return { x: p.x - p.dy * off, y: p.y + p.dx * off };
+  const x = p.x - p.dy * off, y = p.y + p.dx * off, b = G.map.bridges.find(o => atBridge(o, x, y));
+  return { x, y, over: !!b && b.across === Math.abs(p.dx) > 0.5 };
 }
+
+// ---- large bins
+// One worker brings a large bin to the lorry, but it takes two to empty it. The other is whoever
+// is sent next, somebody else waiting with a large bin, or the driver if the worker is alone.
+const DRIVER = { id: 4, colour: DRIVER_COLOUR, tip: 0, pause: 0 };
+const hasBig = w => w.state === 'toLorry' && w.bin.big && w.atDock;
+function partner(w) {
+  if (w.helper && w.helper.atDock) return w.helper;
+  return G.workers.find(o => o !== w && hasBig(o)) || (G.workers.length === 1 ? DRIVER : null);
+}
+// The worker who needs someone sending to help, if any.
+const needsHelp = () => G.workers.find(w => hasBig(w) && !w.helper && !partner(w)) || null;
+const tipTime = w => (w.bin.big ? BIG_TIP * Math.max(w.tip, (partner(w) || w).tip) : w.tip);
+
+// Large bins are emptied one at a time, and nothing else is tipped meanwhile. One that is ready
+// lets anybody already tipping finish, then goes next.
+function chooseLoader() {
+  const ready = w => G.lorry.stopped && hasBig(w) && partner(w);
+  if (G.loader && !ready(G.loader)) G.loader = null;
+  if (G.loader) return;
+  const next = G.workers.filter(ready).sort((p, q) => q.progress - p.progress)[0];
+  G.loadNext = !!next;
+  if (next && !G.workers.some(w => w.state === 'toLorry' && !w.bin.big && w.atDock && w.progress > 0)) G.loader = next;
+}
+const mayTip = w => (w.bin.big ? G.loader === w && !!partner(w) && partner(w).pause <= 0 : !G.loader && (w.progress > 0 || !G.loadNext));
 
 // The nearest full bin to worker `id`'s side of the lorry that no other worker is after.
 function nearestBin(id) {
@@ -1388,7 +1749,7 @@ function nearestBin(id) {
 // are free, within their range of the lorry and not too far from the first house.
 function chooseBags(w, first) {
   const d = dockPoint(w.id), bags = [first];
-  const near = G.bins.filter(b => b !== first && b.full && !b.claimedBy && Math.hypot(b.x - first.x, b.y - first.y) <= NEXT_HOUSE)
+  const near = G.bins.filter(b => b !== first && !b.big && b.full && !b.claimedBy && Math.hypot(b.x - first.x, b.y - first.y) <= NEXT_HOUSE)
     .map(b => ({ b, walk: b.x === first.x && b.y === first.y ? 0 : G.map.nav(first, b).dist }))
     .filter(({ walk }) => walk <= NEXT_HOUSE).sort((p, q) => p.walk - q.walk);
   for (const { b } of near) {
@@ -1412,28 +1773,43 @@ function dispatch(id) {
     return false;
   }
   if (!isStopped()) { flash(`STOP THE LORRY FIRST! HOLD ${touch ? 'STOP' : 'SPACE'}`); sfx('err'); return false; }
-  const d = dockPoint(id), { bin: best, dist } = nearestBin(id);
+  const d = dockPoint(id), lead = needsHelp();
+  if (lead) {                                 // a large bin is waiting for a second pair of hands
+    lead.helper = w;
+    Object.assign(w, { x: d.x, y: d.y, over: d.over, state: 'help', progress: 0, atDock: false, path: null });
+    sfx('go');
+    return true;
+  }
+  const { bin: best, dist } = nearestBin(id);
   if (!best) { flash(G.recycling ? 'NO BAGS LEFT' : 'NO FULL BINS LEFT'); sfx('err'); return false; }
   if (dist > w.range) { flash(`TOO FAR FOR WORKER ${id + 1}, GET CLOSER`); sfx('err'); return false; }
-  w.bags = G.recycling ? chooseBags(w, best) : [];
+  w.bags = G.recycling && !best.big ? chooseBags(w, best) : [];
   for (const b of [best, ...w.bags]) b.claimedBy = w;
-  Object.assign(w, { bin: best, x: d.x, y: d.y, state: 'toBin', progress: 0, atDock: false, path: null });
+  Object.assign(w, { bin: best, x: d.x, y: d.y, over: d.over, state: 'toBin', progress: 0, atDock: false, path: null, helper: null, asked: false });
   sfx('go');
   return true;
 }
 
-// Walk towards (tx, ty) along the streets; true on arrival.
-function moveTo(w, tx, ty, dt) {
+// Put a worker at (x, y). Walking on to a bridge or in under it depends on the road they are on.
+function place(w, x, y) {
+  const b = G.map.bridges.find(o => atBridge(o, x, y));
+  if (!b) w.over = false;
+  else if (!atBridge(b, w.x, w.y)) w.over = Math.abs(b.across ? w.y - b.y : w.x - b.x) < b.band;
+  w.x = x; w.y = y;
+}
+
+// Walk towards `to` along the streets; true on arrival.
+function moveTo(w, to, dt) {
   let step = w.speed * dt;
   // The way there only needs working out again when the target moves.
-  if (!w.path || w.pathX !== tx || w.pathY !== ty)
-    Object.assign(w, { path: G.map.nav(w, { x: tx, y: ty }).pts, pathX: tx, pathY: ty });
+  if (!w.path || w.pathX !== to.x || w.pathY !== to.y)
+    Object.assign(w, { path: G.map.nav(w, { x: to.x, y: to.y, over: to.over }).pts, pathX: to.x, pathY: to.y });
   const last = { x: w.x, y: w.y };
   while (w.path.length) {
     const p = w.path[0], dx = p.x - w.x, dy = p.y - w.y, d = Math.hypot(dx, dy);
     if (Math.abs(dx) > 0.2) w.face = dx < 0 ? -1 : 1;
-    if (d > step) { w.x += (dx / d) * step; w.y += (dy / d) * step; w.moving = true; return false; }
-    w.x = p.x; w.y = p.y;
+    if (d > step) { place(w, w.x + (dx / d) * step, w.y + (dy / d) * step); w.moving = true; return false; }
+    place(w, p.x, p.y);
     step -= d;
     w.path.shift();
   }
@@ -1452,7 +1828,7 @@ function updateWorker(w, dt) {
   switch (w.state) {
     case 'aboard': return;
     case 'toBin':                       // step 1: walk to the bin...
-      if (moveTo(w, w.bin.x, w.bin.y, dt)) { w.state = 'pickup'; w.timer = PICKUP_TIME; }
+      if (moveTo(w, w.bin, dt)) { w.state = 'pickup'; w.timer = PICKUP_TIME; }
       break;
     case 'pickup':                      // ...and pick it up
       w.moving = false;
@@ -1465,14 +1841,20 @@ function updateWorker(w, dt) {
       }
       break;
     case 'toLorry': {                   // step 2: take it to the lorry and empty it (lorry must be stopped)
-      const d = dockPoint(w.id);
-      w.atDock = moveTo(w, d.x, d.y, dt);
-      if (w.atDock && stopped && (w.progress += dt) >= w.tip) {
+      w.atDock = moveTo(w, dockPoint(w.id), dt);
+      if (w.atDock && stopped && !w.asked && needsHelp() === w) {
+        w.asked = true;
+        flash(`WORKER ${w.id + 1} NEEDS A HAND: SEND ANOTHER`);
+      }
+      if (w.atDock && stopped && mayTip(w) && (w.progress += dt) >= tipTime(w)) {
         const load = w.bags.length ? w.bags : [w.bin];
         for (const b of load) b.full = false;
         G.emptied += load.length;
         w.emptied += load.length;
         if (w.bags.length) w.bin = nearestHome(w);
+        if (w.helper) Object.assign(w.helper, { state: 'toHome', atDock: false });
+        w.helper = null;
+        if (G.loader === w) G.loader = null;
         w.state = 'returnBin';
         w.atDock = false;
         sfx('empty');
@@ -1480,7 +1862,7 @@ function updateWorker(w, dt) {
       break;
     }
     case 'returnBin':                   // step 3: put the bin back where it was
-      if (moveTo(w, w.bin.x, w.bin.y, dt)) { w.state = 'putdown'; w.timer = PUTDOWN_TIME; }
+      if (moveTo(w, w.bin, dt)) { w.state = 'putdown'; w.timer = PUTDOWN_TIME; }
       break;
     case 'putdown':
       w.moving = false;
@@ -1492,48 +1874,90 @@ function updateWorker(w, dt) {
         w.state = w.bin ? 'returnBin' : 'toHome';
       }
       break;
-    case 'toHome': {                    // step 4: back on board (lorry must be stopped)
-      const d = dockPoint(w.id);
-      w.atDock = moveTo(w, d.x, d.y, dt);
+    case 'help':                        // at the lorry, to help with a large bin
+      w.atDock = moveTo(w, dockPoint(w.id), dt);
+      break;
+    case 'toHome':                      // step 4: back on board (lorry must be stopped)
+      w.atDock = moveTo(w, dockPoint(w.id), dt);
       if (w.atDock && stopped) { w.state = 'aboard'; w.atDock = false; w.moving = false; sfx('board'); }
       break;
-    }
   }
 }
 
-// The node the lorry will take after the one ahead, or null if it has to wait there.
+// Which of the `ways` at `node` the lorry will take, or null if it has to wait there.
 // At a junction it turns the way it is indicating if it can, and otherwise goes straight on.
-function nextNode() {
-  const { map, route, lorry } = G;
-  const ways = waysOn(map, route.from, route.to);
-  if (!isJunction(map, route.to)) return Object.values(ways)[0];   // a corner or cul-de-sac: just follow it
-  return ways[lorry.indicator] || ways.straight || null;
+function pickWay(node, ways) {
+  if (!isJunction(G.map, node)) return Object.values(ways)[0] || null;   // a corner or cul-de-sac: just follow it
+  return ways[G.lorry.indicator] || ways.straight || null;
 }
+const turnsAt = (node, ways, next) => isJunction(G.map, node) && next !== ways.straight;
 
 function driveLorry(dt) {
-  const L = G.lorry, route = G.route;
+  const L = G.lorry;
+  L.waiting = L.atRed = false;
+  L.reversing = keys.reverse && !keys.space;
+  if (L.reversing) reverseLorry(dt); else driveOn(dt);
+}
+// How far the middle of the lorry is from a junction when it stops at the line.
+const lineGap = () => G.map.roadHalf + 3 + LORRY_NOSE;
+
+function driveOn(dt) {
+  const L = G.lorry, route = G.route, line = route.total - lineGap();
   let limit = Infinity;
-  L.waiting = false;
   if (route.to === 'out') {
     // The lorry waits at the exit for any crew still outside.
     if (G.workers.some(w => w.state !== 'aboard')) limit = route.total - G.map.holdBack;
-  } else if (!nextNode()) {
+  } else if (L.s <= line && isRed(G.map, route.to, route.segs.at(-1).dx)) {
+    limit = line;
+    L.atRed = L.s >= limit;
+  } else {
     // Wait at the give-way line, or in the junction if the indicator was cancelled after it.
-    const line = route.total - (G.map.roadHalf + 3 + LORRY_NOSE);
-    limit = L.s <= line ? line : route.total;
-    L.waiting = L.s >= limit;
+    const ways = waysOn(G.map, route.from, route.to);
+    if (!pickWay(route.to, ways)) {
+      limit = L.s <= line ? line : route.total;
+      L.waiting = L.s >= limit;
+      L.ways = ways;
+    }
   }
   L.stopped = keys.space || L.s >= limit;
   if (L.stopped) return;
 
   L.s = Math.min(L.s + L.speed * dt, limit);
   while (route.to !== 'out' && L.s >= route.total) {
-    const next = nextNode();
+    const node = route.to, ways = waysOn(G.map, route.from, node), next = pickWay(node, ways);
     if (!next) break;
-    const turning = isJunction(G.map, route.to) && next !== waysOn(G.map, route.from, route.to).straight;
     route.extend(next);
-    if (turning) L.indicator = null;
+    if (turnsAt(node, ways, next)) L.indicator = null;
   }
+}
+
+// The same rules going backwards. The back of the lorry (where the crew get on) leads, so the
+// way is settled when that reaches the junction, and the rest of the lorry follows it.
+function reverseLorry(dt) {
+  const L = G.lorry, route = G.route, segs = route.segs, E = 1e-6;
+  let i = segs.length - 1;
+  while (i > 0 && L.s - DOCK_BACK < segs[i].start - E) i--;
+  const seg = segs[i], line = seg.start + lineGap();
+  const ways = waysBack(G.map, seg), next = seg.from === 'in' ? null : pickWay(seg.from, ways);
+  let limit = -Infinity;
+  if (seg.from === 'in') limit = seg.start;                  // as far back as the entrance
+  else if (L.s >= line && isRed(G.map, seg.from, seg.dx)) {
+    limit = line;
+    L.atRed = L.s <= limit;
+  } else if (!next) {
+    limit = L.s >= line ? line : seg.start + DOCK_BACK;
+    L.waiting = L.s <= limit;
+    L.ways = ways;
+  }
+  L.stopped = L.s <= limit;
+  if (L.stopped) return;
+
+  L.s = Math.max(L.s - L.speed * REVERSE * dt, limit);
+  if (next && L.s - DOCK_BACK < seg.start - E) {
+    route.backOnto(i, next);
+    if (turnsAt(seg.from, ways, next)) L.indicator = null;
+  }
+  route.retreat(L.s);
 }
 
 function update(dt) {
@@ -1545,11 +1969,18 @@ function update(dt) {
   if (G.ready > 0) {
     G.ready -= dt;
     L.stopped = true;
+    L.reversing = false;
   } else {
     driveLorry(dt);
     if (keys.space) G.timeStopped += dt;
     else if (L.stopped) G.timeWaiting += dt;
   }
+  if (L.reversing && !L.stopped) {
+    G.timeReversing += dt;
+    if ((L.beep -= dt) <= 0) { sfx('reverse'); L.beep += BEEP_EVERY; }
+  } else L.beep = 0;
+
+  chooseLoader();
 
   for (const w of G.workers) {
     updateWorker(w, dt);
@@ -1596,6 +2027,7 @@ const LEVELS = [
   { map: 1, fee: 140, shift: 160, extra: 30, fine: 3, overtime: 5 },
   { map: 2, fee: 175, shift: 130, extra: 30, fine: 3, overtime: 10 },
   { map: 3, fee: 200, shift: 120, extra: 20, fine: 4, overtime: 20 },
+  { map: 4, fee: 210, shift: 150, extra: 30, fine: 6, overtime: 20 },
 ];
 // The level the campaign has reached, with the shift for the kind of day it is.
 function todaysLevel() {
@@ -1766,7 +2198,7 @@ function finishLevel() {
 }
 
 // The nodes the lorry has passed, starting with `in`.
-const routeNodes = () => ['in', ...G.route.segs.map(seg => seg.to)];
+const routeNodes = () => [...G.route.passed];
 
 // ---- play-test files
 // Everything worth knowing about a finished level, for tuning the campaign. The level, lorry
@@ -1781,6 +2213,7 @@ function playtestReport(slip) {
     map: G.map.name,
     binSeed: G.binSeed,          // which houses had bins, see binSpots
     controls: touch ? 'touch' : 'keys',
+    shops: G.shops.length, largeBins: G.bins.filter(b => b.big).length,
     recycling: G.recycling,      // if so, `emptied` and `total` count bags
     settings: { ...G.level, passShare: PASS_SHARE },
     lorry: LORRIES[G.team.lorry],
@@ -1789,7 +2222,8 @@ function playtestReport(slip) {
       emptied: G.workers[k].emptied, secondsOut: secs(G.workers[k].timeOut), timesPaused: G.workers[k].timesPaused,
     })),
     result: { passed, emptied, total, seconds: secs(slip.time),
-              secondsStopped: secs(G.timeStopped), secondsWaiting: secs(G.timeWaiting) },
+              secondsStopped: secs(G.timeStopped), secondsWaiting: secs(G.timeWaiting),
+              secondsReversing: secs(G.timeReversing) },
     money: { fee, lorry, crew, fines, overtime, profit, savingsBefore: before, savingsAfter: after },
     route: routeNodes(),
   };
@@ -1824,6 +2258,7 @@ const SFX = {
   err: [[150, 0.14]],
   empty: [[330, 0.05], [247, 0.05], [165, 0.12]],
   board: [[523, 0.05], [784, 0.08]],
+  reverse: [[1050, 0.3, true]],          // a steady tone, rather than one that dies away
   end: [[523, 0.1], [659, 0.1], [784, 0.1], [1047, 0.25]],
 };
 // Tablets only allow sound once a finger has been lifted, and may stop it when the page is left.
@@ -1839,11 +2274,12 @@ function sfx(kind) {
   try {
     if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
     let t = actx.currentTime;
-    for (const [f, d] of SFX[kind]) {
+    for (const [f, d, steady] of SFX[kind]) {
       const o = actx.createOscillator(), g = actx.createGain();
       o.type = 'square';
       o.frequency.value = f;
-      g.gain.setValueAtTime(0.05, t);
+      g.gain.setValueAtTime(steady ? 0.025 : 0.05, t);
+      if (steady) g.gain.setValueAtTime(0.025, t + d - 0.02);
       g.gain.exponentialRampToValueAtTime(0.001, t + d);
       o.connect(g).connect(actx.destination);
       o.start(t); o.stop(t + d);
@@ -1860,16 +2296,21 @@ setSkin(modern);
 function render() {
   ctx.save();
   ctx.translate(0, HUD_H);
-  const key = skin.smooth ? `modern${res}` : 'classic', cache = G.map.backgrounds;
-  if (!cache[key]) {
-    for (const old in cache) if (old !== 'classic') delete cache[old];      // stale sizes
-    cache[key] = skin.background(G.map);
-  }
-  ctx.drawImage(cache[key], 0, 0, W, MAP_H);
+  const { ground, decks } = scenery(), above = lorryOnBridge();
+  ctx.drawImage(ground, 0, 0, W, MAP_H);
   drawBins();
   if (G.recycling) drawBagMarkers();
-  skin.lorry();
-  drawWorkers();
+  if (!above) skin.lorry();
+  if (decks) {
+    // whatever is under a bridge is hidden by it, but for the crew's numbers
+    const under = G.workers.filter(isUnder);
+    drawWorkers(under);
+    ctx.drawImage(decks, 0, 0, W, MAP_H);
+    for (const w of under) if (w.pause <= 0) skin.badge(w.id, w.x - 1, w.y - 13, false);
+  }
+  if (above) skin.lorry();
+  for (const { x, y, across } of signalPosts(G.map)) skin.signal(x, y, signal(across, G.t));
+  drawWorkers(G.workers.filter(w => !isUnder(w)));
   ctx.restore();
   if (G.mode === 'hire') skin.hudBar();
   else drawHud();
@@ -1883,18 +2324,48 @@ function render() {
   if (touch) syncPads();
 }
 
+// The streets and buildings, drawn once and kept. The ground only depends on the map and the
+// skin; the buildings are drawn over it again whenever the shops move.
+function scenery() {
+  const key = skin.smooth ? `modern${res}` : 'classic', cache = G.map.backgrounds, m = G.map;
+  if (!cache[key]) {
+    for (const old in cache) if (old !== 'classic') delete cache[old];      // stale sizes
+    cache[key] = { empty: skin.ground(m), decks: m.bridges.length ? skin.decks(m) : null, shops: null };
+  }
+  const it = cache[key], shops = G.shops.map(h => m.houses.indexOf(h)).join();
+  if (it.shops !== shops) {
+    it.shops = shops;
+    it.ground = document.createElement('canvas');
+    it.ground.width = it.empty.width; it.ground.height = it.empty.height;
+    const g = it.ground.getContext('2d');
+    g.drawImage(it.empty, 0, 0);
+    g.scale(res, res);
+    skin.buildings(g, m, G.shops);
+  }
+  return it;
+}
+
+const isUnder = w => w.state !== 'aboard' && !w.over && G.map.bridges.some(b => atBridge(b, w.x, w.y));
+// Is the lorry on a road that goes over a bridge, close enough for it to matter?
+function lorryOnBridge() {
+  const p = G.route.pointAt(G.lorry.s);
+  return G.map.bridges.some(b => b.across === Math.abs(p.dx) > 0.5 &&
+    Math.abs(b.across ? p.y - b.y : p.x - b.x) < 2 && Math.abs(b.across ? p.x - b.x : p.y - b.y) < b.band + 20);
+}
+
 function drawBins() {
   for (const b of G.bins) {
     if (b.carried) continue;
-    if (G.recycling) { drawBag(b); continue; }
-    skin.bin(b.x, b.y, b.full);
+    if (G.recycling && !b.big) { drawBag(b); continue; }
+    drawBin(b, b.x, b.y);
     // marker showing which worker is heading for this bin
     if (b.claimedBy && b.claimedBy.state === 'toBin') {
       const bob = Math.floor(G.t * 4) % 2;
-      skin.badge(b.claimedBy.id, b.x - 1, b.y - 11 - bob, false);
+      skin.badge(b.claimedBy.id, b.x - 1, b.y - (b.big ? 13 : 11) - bob, false);
     }
   }
 }
+function drawBin(b, x, y) { if (b.big) skin.bigBin(x, y, b.full, G.recycling); else skin.bin(x, y, b.full); }
 
 // Markers go on afterwards, so that no bag hides one.
 function drawBag(b) { skin.bag(b.x + b.dx, b.y + b.dy, b.full); }
@@ -1911,34 +2382,44 @@ function drawBagMarkers() {
   }
 }
 
-function drawWorkers() {
-  for (const w of G.workers) {
+function drawWorkers(workers) {
+  for (const w of workers) {
     if (w.state === 'aboard') continue;
     const { x, y } = w;
-    const tipping = w.state === 'toLorry' && w.atDock && G.lorry.stopped;
+    const tipping = w.state === 'toLorry' && w.atDock && G.lorry.stopped && mayTip(w);
     const held = w.bags.filter(b => b.carried).length;       // recycling: one bag in each hand
-    if (w.bin && w.bin.carried && !held && !tipping) skin.bin(x + (w.face > 0 ? -4 : 5), y - 3, w.bin.full);
+    const big = w.bin && w.bin.big;
+    if (w.bin && w.bin.carried && !held && !tipping) drawBin(w.bin, x + (big ? -9 * w.face : w.face > 0 ? -4 : 5), y - (big ? 4 : 3));
     skin.worker(w);
     if (!tipping) for (let i = 0; i < held; i++) skin.bag(x + (i ? -4 : 4) * w.face, y - 0.5, true);     // only flat once put down
     if (tipping) {
       if (held) for (let i = 0; i < held; i++) skin.bag(x + (i - (held - 1) / 2) * 5 + Math.floor(G.t * 16) % 2, y - 10, true);
-      else skin.bin(x + Math.floor(G.t * 16) % 2, y - 10, true);
-      skin.progress(x, y, Math.min(1, w.progress / w.tip));
-    } else if (w.pause <= 0) {
+      else drawBin(w.bin, x + Math.floor(G.t * 16) % 2, y - (big ? 12 : 10));
+      if (big && partner(w) === DRIVER) skin.worker({ ...DRIVER, x: x + 5, y, face: -1 });
+      skin.progress(x, y - (big ? 2 : 0), Math.min(1, w.progress / tipTime(w)));
+    } else if (w.pause <= 0 && !(w.state === 'help' && G.loader && G.loader.helper === w)) {      // that would hide the bin
       skin.badge(w.id, x - 1, y - 13, false);
     }
     if (w.pause > 0) skin.alert(x, y - (tipping ? 20 : 10));
+    else if (needsHelp() === w && G.lorry.stopped) {
+      skin.plate(x - 11, y - 26, 22, 9, C.black);
+      drawText(ctx, 'HELP!', x - textWidth('HELP!') / 2, y - 24, C.yellow);
+    }
   }
 }
 
 const STATUS = {
   aboard: ['ON BOARD', C.green], toBin: ['FETCH', C.white], pickup: ['FETCH', C.white],
   toLorry: ['TIP', C.orange], returnBin: ['RETURN', C.white], putdown: ['RETURN', C.white],
-  toHome: ['BACK', C.orange],
+  toHome: ['BACK', C.orange], help: ['LOAD', C.orange],
 };
 
 // What a worker is up to, and its colour.
-const statusOf = w => ((w.state === 'toLorry' || w.state === 'toHome') && !G.lorry.stopped ? ['CHASE!', C.red] : STATUS[w.state]);
+function statusOf(w) {
+  if (['toLorry', 'toHome', 'help'].includes(w.state) && !G.lorry.stopped) return ['CHASE!', C.red];
+  if (w.state !== 'toLorry' || !w.atDock || mayTip(w)) return STATUS[w.state];
+  return needsHelp() === w ? ['HELP!', C.yellow] : ['QUEUE', C.grey];
+}
 
 function drawHud() {
   skin.hudBar();
@@ -1957,8 +2438,9 @@ function drawHud() {
     // status between two indicator arrows; when waiting, the arrows show the possible turns
     const L = G.lorry;
     const [txt, col] = L.waiting ? ['INDICATE!', C.yellow]
-      : L.stopped ? ['LORRY STOPPED', C.orange] : ['LORRY MOVING', C.green];
-    const ways = L.waiting ? waysOn(G.map, G.route.from, G.route.to) : {};
+      : L.atRed ? ['RED LIGHT', C.red] : L.stopped ? ['LORRY STOPPED', C.orange]
+      : L.reversing ? ['REVERSING', C.orange] : ['LORRY MOVING', C.green];
+    const ways = L.waiting ? L.ways : {};
     const arrow = side => (L.indicator === side && blinkOn() ? C.orange : ways[side] ? C.yellow : '#444');
     drawText(ctx, '<', 246, 2, arrow('left'));
     drawText(ctx, txt, 254 + skin.snap((53 - textWidth(txt)) / 2), 2, col);
@@ -1994,10 +2476,10 @@ function drawTitle() {
     [touch ? 'HOLD STOP' : 'HOLD SPACE', 'STOP THE LORRY'],
     ['1 - 4', 'SEND A WORKER FOR A BIN'],
     ['ARROWS < >', 'INDICATE TO TURN AT JUNCTIONS'],
+    [touch ? 'REVERSE' : 'HOLD DOWN', 'BACK UP, INDICATE TO TURN'],
     ['', 'TIPPING AND BOARDING ONLY'],
-    ['', 'HAPPEN WHEN THE LORRY IS'],
-    ['', 'STOPPED. CREW WALK SLOWER'],
-    ['', 'THAN THE LORRY DRIVES!'],
+    ['', 'WHILE THE LORRY IS STOPPED'],
+    ['', 'SHOP BINS NEED TWO WORKERS'],
   ];
   lines.forEach(([k, v], i) => {
     drawText(ctx, k, 52, 94 + i * 9, C.orange);
@@ -2127,6 +2609,11 @@ function goBack() {
 }
 function askReset() { resetCampaign(); showCampaignTitle(); }
 
+function letGo() {
+  for (const k in held) held[k].clear();
+  keys.space = keys.reverse = false;
+}
+
 const DIGIT = /^(Digit|Numpad)([1-4])$/;
 addEventListener('keydown', e => {
   if (touch && !touchFirst()) setTouch(false);        // a laptop with a touch screen, back on its keyboard
@@ -2146,6 +2633,7 @@ addEventListener('keydown', e => {
     if (!e.repeat) toggleRecycling();
     return;
   }
+  if (e.code === 'ArrowDown' && G.mode === 'play') { e.preventDefault(); keys.reverse = true; return; }
   if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
     e.preventDefault();
     if (e.repeat) return;
@@ -2157,7 +2645,10 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyG' && !e.repeat) { setSkin(skin === modern ? classic : modern); fit(); return; }   // hidden option
   if (e.code === 'KeyM') muted = !muted;
 });
-addEventListener('keyup', e => { if (e.code === 'Space') keys.space = false; });
+addEventListener('keyup', e => {
+  if (e.code === 'Space') keys.space = false;
+  if (e.code === 'ArrowDown') keys.reverse = false;
+});
 canvas.addEventListener('pointerdown', e => {
   if (G.mode !== 'hire') return;
   const box = canvas.getBoundingClientRect();
@@ -2165,7 +2656,7 @@ canvas.addEventListener('pointerdown', e => {
   const row = HIRE_ROWS.findIndex(r => y >= r.y - 3 && y < r.y + (r.kind === 'start' ? 13 : 8));
   if (row >= 0) { G.hire.row = row; hireChoose(); }
 });
-addEventListener('blur', () => { keys.space = false; });
+addEventListener('blur', letGo);
 
 // ---------------------------------------------------------------- touch controls
 // Two columns of buttons either side of the map: crew under the left thumb, stop and the
@@ -2174,7 +2665,7 @@ addEventListener('blur', () => { keys.space = false; });
 let touch = false;
 const touchFirst = () => matchMedia('(pointer: coarse)').matches;
 const pads = {};
-let stopFingers = new Set();       // the fingers on STOP
+const held = { space: new Set(), reverse: new Set() };       // the fingers on STOP and REVERSE
 let padMode = '', padSince = 0;    // which buttons are showing, and since when
 
 // The menu's buttons: go on, go back or change something. '' hides one.
@@ -2234,17 +2725,19 @@ function buildPads() {
     return el;
   });
   pads.stop = make(right, 'button', 'stop', 'STOP');
-  onDown(pads.stop, e => { if (!G.paused) { stopFingers.add(e.pointerId); keys.space = true; } });
+  pads.reverse = make(right, 'button', 'reverse', 'REVERSE');
+  for (const [el, k] of [[pads.stop, 'space'], [pads.reverse, 'reverse']])
+    onDown(el, e => { if (!G.paused) { held[k].add(e.pointerId); keys[k] = true; } });
   pads.menu = [1, 0].map(n => { const el = make(right, 'button', n ? 'menu' : 'menu go'); onTap(el, () => menuPress(n)); return el; }).reverse();
   pads.turn = make(document.body, 'div', 'turn', 'Turn the tablet sideways to play');
   pads.turn.hidden = true;
   for (const el of [left, right, canvas]) el.addEventListener('contextmenu', e => { if (touch) e.preventDefault(); });
 }
 
-// The lorry drives off when the last finger leaves STOP, wherever that finger has slid to.
+// STOP and REVERSE are let go when the last finger leaves them, wherever that finger has slid to.
 function liftFinger(e) {
   unlockSound();
-  if (stopFingers.delete(e.pointerId) && !stopFingers.size) keys.space = false;
+  for (const k in held) if (held[k].delete(e.pointerId) && !held[k].size) keys[k] = false;
 }
 addEventListener('pointerup', liftFinger);
 addEventListener('pointercancel', liftFinger);
@@ -2252,8 +2745,7 @@ addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && !touch) 
 
 function setTouch(on) {
   touch = on;
-  stopFingers.clear();
-  keys.space = false;
+  letGo();
   if (!on) G.paused = false;           // there would be no button to carry on with
   document.body.classList.toggle('touch', on);
   pads.left.hidden = pads.right.hidden = pads.turn.hidden = !on;
@@ -2264,8 +2756,7 @@ function setTouch(on) {
 function pauseGame() {
   if (!touch || G.mode !== 'play') return;
   G.paused = true;
-  stopFingers.clear();
-  keys.space = false;
+  letGo();
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
 
@@ -2287,13 +2778,15 @@ function syncPads() {
   });
   text(pads.mute, muted ? 'SOUND OFF' : 'SOUND ON');
   show(pads.arrows, play || G.mode === 'title');
-  const ways = play && L.waiting ? waysOn(G.map, G.route.from, G.route.to) : {};
+  const ways = play && L.waiting ? L.ways : {};
   ['left', 'right'].forEach((side, i) => {
     pads.arrow[i].classList.toggle('on', play && L.indicator === side && blinkOn());
     pads.arrow[i].classList.toggle('open', !!ways[side]);
   });
   show(pads.stop, play);
   pads.stop.classList.toggle('on', keys.space);
+  show(pads.reverse, play);
+  pads.reverse.classList.toggle('on', keys.reverse);
   menuLabels().forEach((label, n) => { show(pads.menu[n], !!label); text(pads.menu[n], label); });
 }
 buildPads();
@@ -2324,11 +2817,11 @@ if (touchFirst()) setTouch(true);
 
 // Hooks for tests and for poking at the game from the console.
 window.BinBoss = {
-  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, todaysLevel, recyclingDays, savedDays, waysOn, nearestBin, settle, payTip, textWidth, playtestReport, minimumBins, hireCost, freshState,
+  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, todaysLevel, recyclingDays, savedDays, waysOn, waysBack, nearestBin, needsHelp, signal, settle, payTip, textWidth, playtestReport, minimumBins, hireCost, freshState,
   get campaign() { return campaign; }, set campaign(c) { campaign = c; }, set G(g) { G = g; },
   showCampaignTitle, openHire, startLevel, chooseMap, indicate, newGame, update, dispatch, dockPoint, render, pads, setTouch, pauseGame, get touch() { return touch; },
   setSkin: name => setSkin(name === 'classic' ? classic : modern),
-  consts: { MAX_BAGS, NEXT_HOUSE, LORRY_SPEED, WORKER_SPEED, EMPTY_TIME, STEP },
+  consts: { MAX_BAGS, NEXT_HOUSE, LORRY_SPEED, WORKER_SPEED, EMPTY_TIME, STEP, REVERSE, BIG_TIP, RED_TIME },
 };
 
 if (!window.BINBOSS_TEST) {

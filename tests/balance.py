@@ -13,7 +13,7 @@ import concurrent.futures as cf, html, json, os, re, statistics, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 JOBS = max(1, min(8, (os.cpu_count() or 2) - 1))
 PARTS = 4
-LEVELS = 4
+LEVELS = 5
 RECYCLING = '&recycling' if '--recycling' in sys.argv else ''
 
 def run(job):

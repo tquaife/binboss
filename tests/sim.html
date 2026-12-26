@@ -22,11 +22,34 @@ const runUntil = (fn, maxSecs = 30) => {
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const snap = label => { B.render(); snaps.push([label, document.getElementById('game').toDataURL()]); };
 
-try {
+let G;
+const start = () => { B.chooseMap(2 - B.MAPS.indexOf(B.G.map)); B.newGame(); G = B.G; B.keys.space = false; };
+const at = () => G.route.pointAt(G.lorry.s);
+const reach = (node, secs = 40) => runUntil(() => G.route.from === node, secs);
+const onStreet = w => G.map.bandRects.some(r => w.x >= r[0] - 0.1 && w.x <= r[2] + 0.1 && w.y >= r[1] - 0.1 && w.y <= r[3] + 0.1)
+  || G.map.bulbs.some(o => dist(w, o) <= o.band + 0.1);
+const press = code => dispatchEvent(new KeyboardEvent('keydown', { code, cancelable: true })), key = press;
+// finish levels with a chosen number of bins already emptied
+const finish = (team, missed, time) => {
+  B.startLevel(team); G = B.G;
+  G.bins.forEach((b, i) => { b.full = i < missed; }); G.emptied = G.bins.length - missed;
+  G.t = time - 200;
+  const route = G.route; let guard = 0;
+  while (G.mode === 'play' && guard++ < 60 * 200) {
+    const ways = B.waysOn(G.map, route.from, route.to);
+    G.lorry.indicator = ways.straight ? null : ways.left ? 'left' : 'right';
+    step();
+  }
+  return G.slip;
+};
+// Each part starts afresh and can be run on its own with ?part=name; without that they all run.
+const parts = {}, only = new URLSearchParams(location.search).get('part');
+
+parts.basics = () => {
   ok(B.consts.LORRY_SPEED > B.consts.WORKER_SPEED, 'lorry is faster than the crew walk');
 
   B.newGame();
-  let G = B.G;
+  G = B.G;
   run(2);
   ok(!G.lorry.stopped && G.lorry.s > 0, 'lorry drives forward automatically');
 
@@ -95,12 +118,12 @@ try {
   ok(G.mode === 'play' && G.lorry.s <= holdS(), 'lorry holds at the exit while crew are outside');
   ok(runUntil(() => G.mode === 'over', 60), 'lorry leaves once everyone is aboard');
 
+};
+
+parts.roads = () => {
   // ---- loops map
-  const start = () => { B.chooseMap(2 - B.MAPS.indexOf(B.G.map)); B.newGame(); G = B.G; B.keys.space = false; };
-  const at = () => G.route.pointAt(G.lorry.s);
-  const reach = (node, secs = 40) => runUntil(() => G.route.from === node, secs);
   start();
-  ok(G.map.name === 'LOOP THE LOOPS' && G.map.best === 0 && B.MAPS[0].best > 0, 'loops map chosen, with its own best score');
+  ok(G.map.name === 'LOOP THE LOOPS' && G.map.best === 0, 'loops map chosen, with its own best score');
   ok(runUntil(() => G.mode === 'over', 60) && G.route.segs.every(g => g.dy === 0), 'no indicator: straight along the main road to the exit');
 
   B.newGame(); G = B.G;
@@ -218,9 +241,10 @@ try {
   const rim = { x: 56, y: 180 - 29 }, along = { x: 140, y: 165 }, walk = G.map.nav(rim, along);
   ok(walk.pts.length === 2 && walk.dist < 100, 'crew cut the corner where the road meets the circle');
 
+};
+
+parts.random = () => {
   // crew stay on the streets, whatever the lorry does
-  const onStreet = w => G.map.bandRects.some(r => w.x >= r[0] - 0.1 && w.x <= r[2] + 0.1 && w.y >= r[1] - 0.1 && w.y <= r[3] + 0.1)
-    || G.map.bulbs.some(o => dist(w, o) <= o.band + 0.1);
   for (const which of B.MAPS.keys()) {
     B.chooseMap(which - B.MAPS.indexOf(B.G.map)); B.newGame(); G = B.G;
     let seed = 5, strayed = 0, jumped = 0, sent = 0, snapped = false;
@@ -251,10 +275,13 @@ try {
        `${m.name}: different seeds put the bins outside different houses, always ${std} of them`);
     const seen = new Set(); for (let s = 0; s < 200; s++) where(s * 7919).split(' ').forEach(p => seen.add(p));
     const from = { x: m.nodes.in[0], y: m.nodes.in[1] };
-    ok(seen.size === m.houses.length && m.houses.every(h => { const r = m.nav(from, h.spot); return r.dist < 1000 && [h.spot, ...r.pts].every(p =>
+    ok(m.houses.every(h => seen.has(h.spot.x + ',' + h.spot.y)) && [...seen].map(s => s.split(',').map(Number)).every(([x, y]) => { const r = m.nav(from, { x, y }); return r.dist < 1000 && [{ x, y }, ...r.pts].every(p =>
          m.bandRects.some(q => p.x >= q[0] && p.x <= q[2] && p.y >= q[1] && p.y <= q[3]) || m.bulbs.some(o => dist(p, o) <= o.band)); }),
        `${m.name}: all ${m.houses.length} houses get a turn, and crew can reach every one`);
   }
+};
+
+parts.recycling = () => {
   // ---- recycling day
   {
     const R = (map, seed = null) => { B.chooseMap(map - B.MAPS.indexOf(B.G.map)); return B.freshState('play', null, seed, true); };
@@ -269,7 +296,7 @@ try {
     const setUp = (sizes, range = Infinity) => {
       B.G = G = R(0); B.keys.space = false; run(5); B.keys.space = true; step();
       const d = B.dockPoint(0), spots = [...new Map(G.map.houses.map(h => [h.spot, G.map.nav(d, h.spot).dist])).entries()].sort((a, b) => a[1] - b[1]);
-      G.bins = sizes.flatMap((n, i) => Array.from({ length: n }, (_, k) => ({ x: spots[i][0].x, y: spots[i][0].y, dx: k * 3 - 3, dy: 0, full: true, claimedBy: null, carried: false })));
+      G.bins = sizes.flatMap((n, i) => Array.from({ length: n }, (_, k) => ({ x: spots[i][0].x, y: spots[i][0].y, dx: k * 3 - 3, dy: 0, big: false, full: true, claimedBy: null, carried: false })));
       G.workers.forEach(w => { w.range = range; });
       return spots;
     };
@@ -334,7 +361,7 @@ try {
     runUntil(() => G.mode === 'payslip', 60); snap('Recycling pay slip');
     ok(!G.slip.passed && B.campaign.recycling && G.slip.tip.includes('BAGS') && B.playtestReport(G.slip).recycling === true, 'trying again keeps the recycling day; slip and play-test file say so');
     // free play: up and down on the title screen, with a best score of its own
-    B.chooseMap(0); const press = code => dispatchEvent(new KeyboardEvent('keydown', { code, cancelable: true })), best = B.G.map.best;
+    B.chooseMap(0); const best = B.G.map.best;
     press('ArrowDown'); ok(B.G.mode === 'title' && B.G.recycling, 'down on the title screen chooses recycling day'); snap('Title, recycling day');
     press('Enter'); G = B.G; G.bins[0].full = false; G.emptied = 99;
     for (let k = 0; k < 60 * 90 && G.mode === 'play'; k++) { const ways = B.waysOn(G.map, G.route.from, G.route.to); G.lorry.indicator = ways.straight ? null : ways.left ? 'left' : 'right'; step(); }
@@ -342,11 +369,13 @@ try {
     press('Escape'); ok(B.G.recycling, 'it stays chosen after a round');
     press('ArrowUp'); ok(!B.G.recycling, 'up changes it back to bin day');
   }
+};
+
+parts.campaign = () => {
   // ---- campaign
   const { LORRIES, CREW, LEVELS } = B, fresh = { level: 0, savings: 0, best: 0, team: { lorry: 0, crew: [] } };
   ok(Math.max(...CREW.map(c => c.speed)) < Math.min(...LORRIES.map(l => l.speed)), 'every lorry is faster than every worker');
   ok(LEVELS.every(l => B.hireCost({ lorry: 0, crew: [0] }) < l.fee), 'the cheapest team is always affordable, even with no savings');
-  const key = code => dispatchEvent(new KeyboardEvent('keydown', { code, cancelable: true }));
   const goTo = n => { while (B.G.hire.row !== n) key('ArrowDown'); };
   B.campaign = { ...fresh }; B.showCampaignTitle();
   snap('Title screen, campaign');
@@ -387,19 +416,6 @@ try {
   ok(G.mode === 'payslip' && !G.slip.passed && G.slip.fee === 0 && B.campaign.level === 0 && B.campaign.savings === 0,
      'too few bins: no fee, same level again, savings never below zero');
   snap('Not paid');
-  // finish levels with a chosen number of bins already emptied
-  const finish = (team, missed, time) => {
-    B.startLevel(team); G = B.G;
-    G.bins.forEach((b, i) => { b.full = i < missed; }); G.emptied = G.bins.length - missed;
-    G.t = time - 200;
-    const route = G.route; let guard = 0;
-    while (G.mode === 'play' && guard++ < 60 * 200) {
-      const ways = B.waysOn(G.map, route.from, route.to);
-      G.lorry.indicator = ways.straight ? null : ways.left ? 'left' : 'right';
-      step();
-    }
-    return G.slip;
-  };
   const cheap = { lorry: 0, crew: [0, 1] };
   let slip = finish(cheap, 2, 200);
   ok(slip.passed && slip.profit === 100 - 60 - 4 && slip.overtime === 0 && B.campaign.savings === 36, 'pay slip: fee less hire and missed bins, saved');
@@ -425,6 +441,7 @@ try {
   finish(cheap, 0, 0);
   ok(B.campaign.level === 2 && G.map.name === 'CUL-DE-SACS', 'the cul-de-sacs are level 2; on to level 3');
   finish(cheap, 0, 0);
+  finish(cheap, 0, 0);
   slip = finish(cheap, 0, 0);
   ok(slip.last && slip.after === 36 + LEVELS.slice(1).reduce((sum, l) => sum + l.fee - 60, 0) && B.campaign.best === slip.after && B.campaign.level === 0 && B.campaign.savings === 0,
      'last level ends the campaign and records the best');
@@ -432,8 +449,10 @@ try {
   key('Enter');
   ok(B.G.mode === 'title', 'then back to the title');
 
+};
+
+parts.controls = () => {
   // ---- keyboard
-  const press = code => dispatchEvent(new KeyboardEvent('keydown', { code, cancelable: true }));
   B.chooseMap(1 - B.MAPS.indexOf(B.G.map)); B.keys.space = false;
   snap('Title screen');
   const m0 = B.G.map;
@@ -458,16 +477,17 @@ try {
 
   // ---- which campaign levels are recycling days
   {
-    const count = [0, 0, 0, 0], n = 8000; let none = 0, total = 0;
+    const { LEVELS } = B;
+    const count = LEVELS.map(() => 0), n = 8000, share = 1 / LEVELS.length + (1 - 1 / LEVELS.length) / 5; let none = 0, total = 0;
     for (let i = 0; i < n; i++) { const d = B.recyclingDays(); d.forEach((x, k) => { count[k] += x; }); const t = d.filter(Boolean).length; total += t; if (!t) none++; }
-    ok(!none && count.every(c => Math.abs(c / n - 0.4) < 0.04), `every campaign has a recycling day, equally likely on each level (${count.map(c => Math.round(100 * c / n)).join(', ')}%, ${(total / n).toFixed(2)} a campaign)`);
+    ok(!none && count.every(c => Math.abs(c / n - share) < 0.04), `every campaign has a recycling day, equally likely on each level (${count.map(c => Math.round(100 * c / n)).join(', ')}%, ${(total / n).toFixed(2)} a campaign)`);
     const old = (level, recycling) => Array.from({ length: 200 }, () => B.savedDays({ level, recycling }));
-    ok(old(1, false).every(s => !s.recycling && !s.days[0] && !s.days[1] && (s.days[2] || s.days[3])) && old(1, true).every(s => s.recycling && s.days.filter(Boolean).length === 1)
-       && old(3, false).every(s => !s.recycling), 'an older save keeps its day, and gets a recycling day later if it was a bin day');
-    const days = [false, true, false, true]; ok(B.savedDays({ level: 1, days, recycling: false }).days === days && B.savedDays({ level: 1, days }).recycling, 'a newer save keeps its days');
+    ok(old(1, false).every(s => !s.recycling && !s.days[0] && !s.days[1] && s.days.slice(2).some(Boolean)) && old(1, true).every(s => s.recycling && s.days.filter(Boolean).length === 1)
+       && old(LEVELS.length - 1, false).every(s => !s.recycling), 'an older save keeps its day, and gets a recycling day later if it was a bin day');
+    const days = [false, true, false, true, false]; ok(B.savedDays({ level: 1, days, recycling: false }).days === days && B.savedDays({ level: 1, days }).recycling, 'a newer save keeps its days');
     B.campaign = { level: 0, savings: 0, best: 0, days, recycling: false, team: { lorry: 0, crew: [0] } };
-    const got = [0, 1, 2].map(() => { finish({ lorry: 0, crew: [0, 1] }, 0, 0); return B.campaign.recycling; });
-    ok(got.join() === 'true,false,true', 'each level takes its day from the plan');
+    const got = [0, 1, 2, 3].map(() => { finish({ lorry: 0, crew: [0, 1] }, 0, 0); return B.campaign.recycling; });
+    ok(got.join() === 'true,false,true,false', 'each level takes its day from the plan');
   }
   // ---- touch controls
   {
@@ -508,9 +528,174 @@ try {
     if (!matchMedia('(pointer: coarse)').matches) { press('ArrowDown'); ok(!B.touch && P.left.hidden, 'using the keyboard puts the buttons away'); }
     performance.now = now;
   }
-} catch (e) {
-  out.push('FAIL exception: ' + e.stack);
+};
+
+parts.shops = () => {
+  const load = (mapNo, seed, recycling = false, team = null) => { B.chooseMap(mapNo - B.MAPS.indexOf(B.G.map)); return B.freshState('play', team, seed, recycling); };
+  for (const [i, m] of B.MAPS.entries()) {
+    const n = 3000, usual = load(i, null).bins.length, bags = load(i, null, true).bins.length;
+    let two = 0, shops = 0, pairs = 0, bad = 0;
+    for (let k = 0; k < n; k++) {
+      const seed = Math.floor(k * 1431655.77), g = load(i, seed), big = g.bins.filter(b => b.big);
+      if (g.shops.length === 2) two++;
+      shops += g.shops.length; pairs += big.length - g.shops.length;
+      const near = h => big.filter(b => dist(b, h.spot) <= 6).length;
+      if (g.bins.length !== usual || g.shops.length < 1 || g.shops.length > 2 || g.shops.some(h => near(h) < 1 || near(h) > 2)) bad++;
+      if (g.bins.some(b => !b.big && g.shops.some(h => h.spot.x === b.x && h.spot.y === b.y))) bad++;
+      if (k % 10 === 0) { const r = load(i, seed, true); if (r.bins.length !== bags || r.bins.filter(b => b.big).length !== big.length) bad++; }
+    }
+    ok(!bad && Math.abs(two / n - 0.2) < 0.03 && Math.abs(pairs / shops - 0.3) < 0.03,
+       `${m.name}: always a shop, two ${(100 * two / n).toFixed(0)}% of the time; two bins at ${(100 * pairs / shops).toFixed(0)}% of shops; always ${usual} bins or ${bags} bags`);
+  }
+  // stop in the street with chosen bins at the nearest houses: B for a large one, b for an ordinary one
+  const setUp = (kinds, { team = null, recycling = false } = {}) => {
+    B.G = G = load(0, null, recycling, team); B.keys.space = false; run(5); B.keys.space = true; step();
+    const spots = G.map.houses.map(h => h.spot).sort((a, b) => G.map.nav(B.dockPoint(0), a).dist - G.map.nav(B.dockPoint(0), b).dist);
+    G.bins = [...kinds].map((k, i) => ({ x: spots[i].x, y: spots[i].y, dx: 0, dy: 0, big: k === 'B', full: true, claimedBy: null, carried: false }));
+    return G.workers;
+  };
+  const waits = w => () => w.state === 'toLorry' && w.atDock;
+  let [a, b, c] = setUp('Bb');
+  B.dispatch(0); ok(a.bin.big, 'one worker is sent for a large bin');
+  runUntil(waits(a)); run(3);
+  ok(a.progress === 0 && a.bin.full && B.needsHelp() === a && G.msg.includes('NEEDS A HAND'), 'alone, they wait at the lorry for help and the player is told');
+  snap('Waiting for help with a large bin'); B.setSkin('classic'); snap('Waiting for help, classic'); B.setSkin('modern');
+  ok(B.dispatch(1) && b.state === 'help' && G.bins[1].claimedBy === null, 'the next one sent helps, rather than fetching another bin');
+  B.dispatch(2); ok(c.state === 'toBin' && !c.bin.big, 'and the one after fetches a bin as usual');
+  let t = G.t; run(0.6); snap('Emptying a large bin'); B.setSkin('classic'); snap('Emptying a large bin, classic'); B.setSkin('modern');
+  runUntil(() => !G.bins[0].full);
+  ok(Math.abs(G.t - t - 1.5 * B.consts.EMPTY_TIME) < 0.08 && G.emptied === 1, `it takes 1.5 times as long (${(G.t - t).toFixed(2)}s)`);
+  step(); step(); ok(b.state === 'aboard' && a.state === 'returnBin', 'the helper gets back on and the first worker takes the bin back');
+  ok(runUntil(() => G.workers.every(w => w.state === 'aboard')) && !G.bins[0].claimedBy && !G.bins[0].carried && G.emptied === 2, 'and everything gets finished');
+  // nothing else is tipped while a large bin is
+  [a, b, c] = setUp('Bbb');
+  B.dispatch(0); runUntil(waits(a));
+  Object.assign(c, { state: 'toLorry', bin: G.bins[1], x: B.dockPoint(2).x, y: B.dockPoint(2).y, path: null }); G.bins[1].claimedBy = c; G.bins[1].carried = true;
+  run(0.3); ok(c.progress > 0.2, 'an ordinary bin can be tipped while a large one only waits');
+  B.dispatch(1); run(0.3); ok(a.progress === 0 && c.progress > 0.5, 'a tip already started is finished first');
+  runUntil(() => a.progress > 0); ok(!G.bins[1].full, 'then the large bin starts');
+  Object.assign(c, { state: 'toLorry', bin: G.bins[2], x: B.dockPoint(2).x, y: B.dockPoint(2).y, path: null, progress: 0 }); G.bins[2].claimedBy = c; G.bins[2].carried = true; G.bins[1].carried = false;
+  run(0.6); snap('Another worker queues while a large bin is emptied');
+  ok(c.progress === 0 && c.atDock, 'and another worker with a bin has to wait');
+  runUntil(() => !G.bins[0].full); ok(c.progress === 0 && runUntil(() => !G.bins[2].full, 3), 'until it is done');
+  // two workers who each fetched a large bin help each other
+  [a, b] = setUp('BB', { team: { lorry: 0, crew: [1, 2] } });
+  B.dispatch(0); B.dispatch(1); let both = 0;
+  ok(runUntil(() => { if (a.progress && b.progress && G.bins.every(x => x.full)) both++; if (B.needsHelp() && G.workers.some(w => w.state === 'aboard')) B.dispatch(G.workers.find(w => w.state === 'aboard').id); return G.workers.every(w => w.state === 'aboard'); }, 60) && G.emptied === 2 && !both, 'two large bins at the lorry: the two workers help each other, one bin at a time');
+  // driving off in the middle
+  [a, b] = setUp('B'); B.dispatch(0); runUntil(waits(a)); B.dispatch(1); run(0.4); B.keys.space = false; run(3);
+  ok(G.bins[0].full && b.state === 'help' && dist(b, B.dockPoint(1)) > 5, 'if the lorry drives off, both chase it');
+  B.keys.space = true; ok(runUntil(() => G.workers.every(w => w.state === 'aboard')) && G.emptied === 1, 'and finish when it stops');
+  // one worker alone: the driver helps
+  [a] = setUp('B', { team: { lorry: 0, crew: [1] } }); B.dispatch(0); runUntil(() => a.progress > 0); t = G.t; run(0.5); snap('The driver helps');
+  ok(runUntil(() => !G.bins[0].full, 5) && Math.abs(G.t - t - 1.5) < 0.08, 'a crew of one is helped by the driver');
+  // recycling day
+  [a, b] = setUp('Bbb', { recycling: true }); B.dispatch(0);
+  ok(a.bin.big && a.bags.length === 0, 'recycling day: a large bin is fetched on its own'); snap('Recycling day at the shop');
+  runUntil(waits(a)); B.dispatch(1); ok(b.state === 'help' && runUntil(() => a.state === 'aboard') && G.emptied === 1, 'and takes two workers as usual');
+  for (const i of B.MAPS.keys()) for (const recycling of [false, true]) { B.G = G = load(i, 12 + i, recycling); G.ready = 0; snap(`Shops on ${G.map.name}${recycling ? ', recycling' : ''}`); if (i === 4 || !i) { B.setSkin('classic'); snap('The same, classic'); B.setSkin('modern'); } }
+};
+
+parts.reversing = () => {
+  const drive = (map, seed = null) => { B.chooseMap(map - B.MAPS.indexOf(B.G.map)); B.G = G = B.freshState('play', null, seed); B.keys.space = B.keys.reverse = false; };
+  const back = on => { B.keys.reverse = on; };
+  drive(2); run(3.5); const s0 = G.lorry.s; back(true); run(1);
+  ok(G.lorry.reversing && Math.abs(s0 - G.lorry.s - 0.3 * B.consts.LORRY_SPEED) < 0.1, 'reverses at 0.3 of the forward speed');
+  ok(!B.dispatch(0), 'crew stay on board while it reverses'); snap('Reversing');
+  B.keys.space = true; step(); ok(G.lorry.stopped && B.dispatch(0), 'stop still stops it'); B.keys.space = false;
+  runUntil(() => G.lorry.s <= 0.001, 60); run(1); ok(G.lorry.s === 0 && G.lorry.stopped, 'it stops at the entrance');
+  back(false); run(1); ok(G.lorry.s > 0, 'and goes forward again when let go');
+  // turning: past the first junction, then back into the side road
+  const smooth = until => {                      // drives until `until`, watching that nothing jumps
+    let last = at(), dock = B.dockPoint(1), jump = 0;
+    const done = runUntil(() => { const p = at(), d = B.dockPoint(1), was = [last, dock]; last = p; dock = d; jump = Math.max(jump, dist(p, was[0]), dist(d, was[1]) - 3); return until(); }, 60);
+    return done && jump < 1.9;
+  };
+  drive(2); reach('a'); run(1.5); back(true); B.indicate('left');
+  ok(smooth(() => G.route.from === 'a2') && at().dy === 1 && G.route.to === 'a' && !G.lorry.indicator, 'indicating left backs round to the driver\'s left, facing the junction, and cancels');
+  run(1); snap('Reversed into a side road'); back(false);
+  ok(smooth(() => G.lorry.waiting) && G.route.to === 'a', 'going forward again it comes to the junction it backed away from');
+  B.indicate('left'); reach('a'); ok(G.route.to === 'b', 'and can turn off as usual');
+  ok(G.route.passed.join(' ') === 'in a b a a2 a b', `the route is recorded there and back (${G.route.passed.join(' ')})`);
+  drive(2); reach('a'); run(1.5); back(true); ok(smooth(() => G.lorry.s < G.route.total - 20 && G.route.to === 'a') && G.route.from === 'in', 'no indicator: straight back');
+  drive(2); B.indicate('left'); reach('a'); run(2); B.indicate('right'); B.indicate('right'); back(true);
+  ok(smooth(() => G.lorry.waiting) && G.route.from === 'a' && Object.keys(G.lorry.ways).sort().join() === 'left,right', 'backing up to a T-junction it waits to be told which way');
+  snap('Waiting to be told which way to reverse');
+  B.indicate('left'); ok(smooth(() => G.route.from !== 'a') && G.route.from === 'in' && at().dx === 1, 'then turns: back towards the entrance');
+  drive(1); B.indicate('left'); reach('a'); reach('a2'); run(5); back(true);
+  ok(smooth(() => G.route.from === 'a' && G.lorry.s < G.route.total - 20) && at().dx === -1, 'backs round a turning circle and out again');
+  drive(0); reach('a'); run(2); back(true); ok(smooth(() => G.route.to === 'a' && G.lorry.s < 100), 'backs round a corner');
+  drive(0); reach('b'); runUntil(() => G.route.total - G.lorry.s < 90); back(true); const near = G.lorry.s; run(3); ok(G.lorry.s < near && G.mode === 'play', 'can back away from the exit');
+  // anything goes
+  for (const i of B.MAPS.keys()) {
+    drive(i, 77 + i);
+    let seed = 3, bad = 0, jump = 0, backing = 0, last = at(), where = G.workers.map(w => ({ ...w }));
+    const rnd = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n, lorryOn = p => onStreet(p);
+    for (let k = 0; k < 60 * 400 && G.mode === 'play'; k++) {
+      if (k % 90 === 0) { B.keys.space = rnd(100) < 45; B.keys.reverse = rnd(100) < 55; }
+      if (k % 45 === 0 && G.lorry.stopped) { const j = rnd(4); if (G.workers[j].state === 'aboard') B.dispatch(j); }
+      if (k % 150 === 0) B.indicate(rnd(2) ? 'left' : 'right');
+      step();
+      const p = at(); jump = Math.max(jump, dist(p, last)); last = p; if (G.lorry.reversing && !G.lorry.stopped) backing++;
+      if (Math.abs(p.x) < 400 && p.y > 0 && p.y < 240 && !lorryOn(p)) bad++;
+      G.workers.forEach((w, j) => { if (w.state !== 'aboard' && (!onStreet(w) || (where[j].state !== 'aboard' && dist(w, where[j]) > 0.34))) bad++; where[j] = { state: w.state, x: w.x, y: w.y }; });
+      if (G.bins.filter(b => !b.full).length !== G.emptied || (G.route.from !== 'in' && !G.map.links[G.route.from].includes(G.route.to))) bad++;
+    }
+    B.keys.space = B.keys.reverse = false;
+    ok(!bad && jump < 0.41 && backing > 1500 && G.emptied > 3, `${G.map.name}: lorry and crew behave in random play with reversing (${G.emptied} emptied, ${Math.round(backing / 60)}s in reverse, ${jump.toFixed(2)}px, ${bad} bad)`);
+  }
+  // keyboard and touch
+  drive(0); run(3); press('ArrowDown'); step(); ok(G.lorry.reversing, 'the down arrow reverses');
+  dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowDown' })); step(); ok(!G.lorry.reversing, 'only while it is held');
+  B.setTouch(true); B.render(); const P = B.pads, touchIt = (type, id) => P.reverse.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: id, pointerType: 'touch' }));
+  touchIt('pointerdown', 1); step(); B.render(); ok(!P.reverse.hidden && G.lorry.reversing && P.stop.compareDocumentPosition(P.reverse) === 4, 'the touch button does the same, below STOP');
+  touchIt('pointerup', 1); step(); ok(!G.lorry.reversing, 'and stops when let go'); B.setTouch(false);
+};
+
+parts.lights = () => {
+  ok(B.MAPS.map(m => m.crossroads.join()).join('|') === '|||b2|', 'the only place four roads meet is the middle of the crossroads map');
+  const dt = 1 / 60, seq = across => { const runs = []; for (let i = 0; i < 24 * 60; i++) { const k = B.signal(across, (i + 0.5) * dt); if (runs.at(-1)?.[0] !== k) runs.push([k, 0]); runs.at(-1)[1] += dt; } return runs.map(([k, n]) => k + n.toFixed(0)).join(); };
+  ok(seq(false).startsWith('red5,redamber1,green5,amber1,red5') && seq(true).startsWith('green5,amber1,red5,redamber1,green5'), `red for 6 seconds, in the British order (${seq(false)})`);
+  let clash = 0; for (let t = 0; t < 24; t += dt) if (B.signal(true, t).startsWith('red') === B.signal(false, t).startsWith('red')) clash++;
+  ok(clash < 5, 'one road is red exactly while the other is green');
+  const approach = t => { B.chooseMap(3 - B.MAPS.indexOf(B.G.map)); B.newGame(); G = B.G; B.keys.space = B.keys.reverse = false; reach('a3'); B.indicate('right'); reach('a2'); runUntil(() => G.route.total - G.lorry.s < 40); G.t = 1200 + t; };
+  approach(6.5);                                  // heading east, red from 6 to 12
+  ok(runUntil(() => G.lorry.atRed, 4) && G.lorry.stopped && G.route.to === 'b2', 'the lorry stops at a red light by itself'); const held = G.lorry.s;
+  snap('Red light'); B.setSkin('classic'); snap('Red light, classic'); B.setSkin('modern');
+  ok(B.dispatch(0), 'crew can work while it waits');
+  runUntil(() => G.t > 1211.95); ok(G.lorry.s === held, 'it waits all through the red');
+  run(0.5); ok(!G.lorry.atRed && G.lorry.s > held, 'and drives on by itself when it turns green'); snap('Green light');
+  approach(0); ok(!runUntil(() => G.lorry.atRed, 3) && G.route.from === 'b2', 'it doesn\'t stop for green');
+  approach(0); reach('b2'); run(2.5); B.keys.reverse = true; G.t = 1206; ok(runUntil(() => G.lorry.atRed, 6) && G.route.from === 'b2', 'a red light stops it reversing too'); B.keys.reverse = false;
+};
+
+parts.bridges = () => {
+  B.chooseMap(4 - B.MAPS.indexOf(B.G.map)); B.newGame(); G = B.G; B.keys.space = false;
+  const m = G.map, [one, two] = m.bridges;
+  ok(m.name === 'TWO BRIDGES' && m.bridges.length === 2 && B.LEVELS.some(l => l.map === 4), 'two bridges, in free play and the campaign');
+  let shots = 0;
+  ok(runUntil(() => { const x = at().x; if (shots < 1 && x > one.x) { shots = 1; snap('Over the first bridge'); } if (shots < 2 && x > two.x - 24) { shots = 2; snap('Going under the second'); B.setSkin('classic'); snap('Bridges, classic'); B.setSkin('modern'); }
+    return G.mode === 'over'; }, 60) && G.route.passed.join(' ') === 'in a c out', 'no indicator: along the main road, with no way to turn at a bridge');
+  const up = { x: 105, y: 150 }, west = { x: 80, y: 128 }, direct = m.nav(up, west);
+  ok(direct.dist > 120 && direct.pts.length > 2, `crew walk round to get from one road to the other (${direct.dist.toFixed(0)}px, not 34)`);
+  ok(m.nav({ x: 80, y: 112 }, { x: 150, y: 128 }).pts.length === 1 && m.nav({ x: 105, y: 80 }, { x: 122, y: 160 }).pts.length === 1, 'but go straight over or straight under');
+  const mid = { x: one.x, y: one.y };
+  ok(m.nav(west, { ...mid, over: true }).dist < 40 && m.nav(west, { ...mid, over: false }).dist > 120, 'on the bridge and under it are different places');
+  // stopped on the bridge, and under it
+  for (const [label, go, over] of [['on', () => { runUntil(() => at().x > one.x + 17); }, true], ['under', () => { B.indicate('right'); reach('a'); reach('p'); B.indicate('left'); reach('q'); runUntil(() => at().y < one.y - 17); }, false]]) {
+    B.newGame(); G = B.G; B.keys.space = false; go(); B.keys.space = true; step();
+    G.bins.forEach(b => { b.big = false; }); const d = B.dockPoint(0); B.dispatch(0); const w = G.workers[0], bin = w.bin; let wrong = 0;
+    ok(d.over === over && w.over === over, `stopped ${label} the bridge, crew get out ${label} it`); run(0.2); snap(`Getting out ${label} the bridge`);
+    ok(runUntil(() => { if (Math.abs(w.x - one.x) < 17.9 && Math.abs(w.y - one.y) < 17.9 && w.state !== 'aboard' && w.over !== over) wrong++; return w.state === 'aboard' || B.needsHelp(); }, 60) && !wrong && G.emptied === 1, `and do the job from there (${bin.x},${bin.y})`);
+  }
+};
+
+for (const name in parts) {
+  if (only && only !== name) continue;
+  try { B.keys.space = B.keys.reverse = false; B.setTouch(false); B.chooseMap(-B.MAPS.indexOf(B.G.map)); parts[name](); }
+  catch (e) { out.push(`FAIL exception in ${name}: ${e.stack}`); }
 }
+out.push(`DONE ${only || 'all'}`);
 
 const pre = document.createElement('pre');
 pre.textContent = out.join('\n');
