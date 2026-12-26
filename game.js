@@ -1319,7 +1319,11 @@ const modern = (() => {
         g.save();
         g.translate(x, y);
         if (!across) g.rotate(Math.PI / 2);
-        shadowed(g, 3, () => g.fillRect(-band, -band - 2, 2 * band, 2 * band + 4));
+        // the shadow on the road below: a dark band close in, fading out
+        for (const [d, f] of [[7, 0.14], [5, 0.2], [3, 0.3]]) {
+          g.fillStyle = `rgba(8,12,18,${f})`;
+          g.fillRect(-band, -band - 3 - d * 0.5, 2 * band, 2 * band + 6 + d);
+        }
         box(g, -half, -band, 2 * half, 2 * band, 0, '#cbc7be');
         g.fillStyle = 'rgba(95,88,78,0.28)';
         for (let u = -half + 1; u < half; u += 4) g.fillRect(u, -band, 0.25, 2 * band);
@@ -1329,10 +1333,10 @@ const modern = (() => {
         box(g, -half, -road + 0.9, 2 * half, 2 * road - 1.8, 0, '#575a62');
         for (const u of [-band, band - 0.6]) box(g, u, -road, 0.6, 2 * road, 0, '#3b3d43');     // where the deck starts
         for (let u = -16; u < 16; u += 8) box(g, u, -0.6, 4.4, 1.2, 0.4, 'rgba(246,244,236,0.88)');
-        for (const v of [-band - 2.6, band]) {                 // stone parapets with piers
-          shadowed(g, 0.8, () => box(g, -half, v, 2 * half, 2.6, 0.5, '#8f7f6b'));
-          box(g, -half, v + 0.4, 2 * half, 1.5, 0.4, '#d3c4ab');
-          for (const u of [-half, -1.6, half - 3.2]) { box(g, u, v - 0.4, 3.2, 3.4, 0.5, '#a5947d'); box(g, u + 0.5, v + 0.1, 2.2, 2.2, 0.4, '#e6d9c2'); }
+        for (const v of [-band - 3, band]) {                   // dark parapets with piers, to stand out from the pavement
+          shadowed(g, 1.2, () => box(g, -half, v, 2 * half, 3, 0.4, '#2e3238'));
+          box(g, -half + 0.4, v + 0.6, 2 * half - 0.8, 1.6, 0.3, '#5f666f');
+          for (const u of [-half - 0.6, -1.8, half - 3]) { box(g, u, v - 0.5, 3.6, 4, 0.5, '#2e3238'); box(g, u + 0.6, v + 0.1, 2.4, 2.6, 0.4, '#7b838d'); }
         }
         g.restore();
       }
