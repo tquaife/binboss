@@ -848,11 +848,11 @@ const classic = {
   bigBin(x, y, full, blue) {
     x = Math.round(x); y = Math.round(y);
     const [light, mid, dark] = blue ? ['#6aa9ff', '#1f66c8', '#123f80'] : ['#ff7a6e', '#d62b22', '#8c1712'];
-    rect(ctx, x - 5, y + 3, 2, 2, C.black); rect(ctx, x + 3, y + 3, 2, 2, C.black);
-    rect(ctx, x - 5, y - 2, 10, 5, mid); rect(ctx, x + 3, y - 2, 2, 5, dark);
-    rect(ctx, x - 4, y, 7, 1, dark);
-    if (full) { rect(ctx, x - 3, y - 5, 3, 2, C.white); rect(ctx, x + 1, y - 5, 2, 2, C.yellow); }
-    rect(ctx, x - 6, y - 4, 12, 2, dark); rect(ctx, x - 6, y - 4, 11, 1, light);
+    rect(ctx, x - 3, y + 3, 1, 1, C.black); rect(ctx, x + 2, y + 3, 1, 1, C.black);
+    rect(ctx, x - 3, y, 6, 3, mid); rect(ctx, x + 2, y, 1, 3, dark);
+    rect(ctx, x - 2, y + 1, 4, 1, dark);
+    if (full) { rect(ctx, x - 2, y - 3, 2, 1, C.white); rect(ctx, x + 1, y - 3, 1, 1, C.yellow); }
+    rect(ctx, x - 4, y - 2, 8, 2, dark); rect(ctx, x - 4, y - 2, 7, 1, light);
   },
   signal(x, y, state) {
     x = Math.round(x); y = Math.round(y);
@@ -1403,7 +1403,10 @@ const modern = (() => {
   }
 
   // A shop's bin: four castors, a ribbed body narrowing downwards and a wide lipped lid.
+  const BIG_BIN = 0.7;       // its size, compared with the drawing below
   function drawBigBin(x, y, full, blue) {
+    ctx.save();
+    ctx.translate(x, y + 3); ctx.scale(BIG_BIN, BIG_BIN); ctx.translate(-x, -y - 3);
     const [light, base, dark] = blue ? ['#5b9cf0', '#1f63c4', '#123f82'] : ['#ff6a5c', '#d5281f', '#8f1510'];
     oval(ctx, x + 0.8, y + 4.4, 6, 1.2, 'rgba(20,20,25,0.38)');
     for (const dx of [-3.7, 3.5]) { disc(ctx, x + dx, y + 4, 1, '#17191c'); disc(ctx, x + dx, y + 4, 0.4, '#c9ced4'); }
@@ -1421,6 +1424,7 @@ const modern = (() => {
       box(ctx, x - 4.9, y - 4.6, 9.8, 2.4, 1.1, base); box(ctx, x - 4.3, y - 4.4, 3.9, 0.9, 0.4, light); box(ctx, x + 0.5, y - 4.4, 3.9, 0.9, 0.4, light);
       box(ctx, x - 6.1, y - 3, 12.2, 1.2, 0.5, dark); box(ctx, x - 6.1, y - 3, 12.2, 0.5, 0.25, light);
     }
+    ctx.restore();
   }
 
   function drawSignal(x, y, state) {
@@ -1588,7 +1592,7 @@ function binLayout(map, seed) {
     houses = all.slice(shops.length, count);
   }
   // two bins stand side by side along the pavement
-  const big = shops.flatMap(({ spot: { x, y }, face }, i) => (sizes[i] === 1 ? [0] : [-6, 6]).map(d =>
+  const big = shops.flatMap(({ spot: { x, y }, face }, i) => (sizes[i] === 1 ? [0] : [-5, 5]).map(d =>
     (face === 'up' || face === 'down' ? { x: x + d, y, big: true } : { x, y: y + d, big: true })));
   return { shops, big, small: houses.slice(0, count - big.length).map(h => h.spot), count };
 }
@@ -2389,7 +2393,7 @@ function drawWorkers(workers) {
     const tipping = w.state === 'toLorry' && w.atDock && G.lorry.stopped && mayTip(w);
     const held = w.bags.filter(b => b.carried).length;       // recycling: one bag in each hand
     const big = w.bin && w.bin.big;
-    if (w.bin && w.bin.carried && !held && !tipping) drawBin(w.bin, x + (big ? -9 * w.face : w.face > 0 ? -4 : 5), y - (big ? 4 : 3));
+    if (w.bin && w.bin.carried && !held && !tipping) drawBin(w.bin, x + (big ? -7.5 * w.face : w.face > 0 ? -4 : 5), y - (big ? 4 : 3));
     skin.worker(w);
     if (!tipping) for (let i = 0; i < held; i++) skin.bag(x + (i ? -4 : 4) * w.face, y - 0.5, true);     // only flat once put down
     if (tipping) {
