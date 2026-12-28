@@ -99,7 +99,7 @@ function play(team, route, { gap, reach, rush }) {
 }
 
 const weather = q.get('weather') || 'dry', each = v => B.LEVELS.map(() => v);
-B.campaign = { ...B.newCampaign(null), week: { dry: 0, rain: 4, snow: 6 }[weather], day: levelNo, days: each(q.has('recycling')), weather: each(weather) };
+B.campaign = { ...B.newCampaign(null), week: { dry: 0, rain: 2, snow: 3 }[weather], day: levelNo, days: each(q.has('recycling')), weather: each(weather) };
 B.openHire();
 const today = B.todaysLevel();       // a longer shift on recycling days
 const total = B.G.bins.length, rows = [];

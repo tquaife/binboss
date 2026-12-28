@@ -1,0 +1,120 @@
+{
+  "format": 2,
+  "played": "2026-12-28T10:02:30.176Z",
+  "year": 1,
+  "week": 1,
+  "day": "WEDNESDAY",
+  "season": "SPRING",
+  "weather": "dry",
+  "map": "TIPPING NORTON",
+  "binSeed": 1358098607,
+  "controls": "keys",
+  "shops": 2,
+  "largeBins": 2,
+  "recycling": true,
+  "settings": {
+    "fee": 165,
+    "shift": 430,
+    "extra": 60,
+    "fine": 3,
+    "overtime": 5,
+    "passShare": 0.75
+  },
+  "lorry": {
+    "name": "CITY HAULER",
+    "cost": 44,
+    "speed": 34
+  },
+  "crew": [
+    {
+      "name": "ROOKIE",
+      "cost": 8,
+      "speed": 14,
+      "range": 45,
+      "tip": 1.8,
+      "emptied": 21,
+      "secondsOut": 155.3,
+      "timesPaused": 3
+    },
+    {
+      "name": "STEADY",
+      "cost": 15,
+      "speed": 18,
+      "range": 70,
+      "tip": 1,
+      "emptied": 29,
+      "secondsOut": 195.8,
+      "timesPaused": 8
+    },
+    {
+      "name": "STRONG",
+      "cost": 16,
+      "speed": 18,
+      "range": 60,
+      "tip": 0.3,
+      "emptied": 23,
+      "secondsOut": 156.7,
+      "timesPaused": 4
+    },
+    {
+      "name": "SPRINTER",
+      "cost": 22,
+      "speed": 23,
+      "range": 70,
+      "tip": 1,
+      "emptied": 26,
+      "secondsOut": 163.9,
+      "timesPaused": 0
+    }
+  ],
+  "result": {
+    "passed": true,
+    "emptied": 99,
+    "total": 99,
+    "seconds": 384.1,
+    "secondsStopped": 274.7,
+    "secondsWaiting": 1.4,
+    "secondsReversing": 16
+  },
+  "money": {
+    "fee": 165,
+    "lorry": 44,
+    "crew": 61,
+    "fines": 0,
+    "overtime": 0,
+    "profit": 60,
+    "balanceBefore": -88,
+    "balanceAfter": -28
+  },
+  "route": [
+    "in",
+    "j",
+    "b",
+    "a",
+    "d",
+    "g",
+    "h",
+    "i",
+    "k",
+    "f",
+    "e",
+    "i",
+    "e",
+    "f",
+    "e",
+    "d",
+    "a",
+    "b",
+    "h",
+    "i",
+    "k",
+    "f",
+    "c",
+    "j",
+    "c",
+    "f",
+    "c",
+    "j",
+    "out"
+  ]
+}

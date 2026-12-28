@@ -1,0 +1,106 @@
+{
+  "format": 2,
+  "played": "2026-12-26T17:37:31.231Z",
+  "year": 1,
+  "week": 1,
+  "day": "MONDAY",
+  "season": "SPRING",
+  "weather": "dry",
+  "map": "WASTE MALLING",
+  "binSeed": 1790745272,
+  "controls": "keys",
+  "shops": 1,
+  "largeBins": 1,
+  "recycling": false,
+  "settings": {
+    "fee": 155,
+    "shift": 270,
+    "extra": 60,
+    "fine": 3,
+    "overtime": 5,
+    "passShare": 0.75
+  },
+  "lorry": {
+    "name": "CITY HAULER",
+    "cost": 44,
+    "speed": 34
+  },
+  "crew": [
+    {
+      "name": "ROOKIE",
+      "cost": 8,
+      "speed": 14,
+      "range": 45,
+      "tip": 1.8,
+      "emptied": 6,
+      "secondsOut": 214,
+      "timesPaused": 8
+    },
+    {
+      "name": "STEADY",
+      "cost": 15,
+      "speed": 18,
+      "range": 70,
+      "tip": 1,
+      "emptied": 9,
+      "secondsOut": 231,
+      "timesPaused": 10
+    },
+    {
+      "name": "STRONG",
+      "cost": 16,
+      "speed": 18,
+      "range": 60,
+      "tip": 0.3,
+      "emptied": 10,
+      "secondsOut": 163.3,
+      "timesPaused": 4
+    },
+    {
+      "name": "SPRINTER",
+      "cost": 22,
+      "speed": 23,
+      "range": 70,
+      "tip": 1,
+      "emptied": 11,
+      "secondsOut": 143.1,
+      "timesPaused": 1
+    }
+  ],
+  "result": {
+    "passed": true,
+    "emptied": 36,
+    "total": 42,
+    "seconds": 296,
+    "secondsStopped": 184.6,
+    "secondsWaiting": 39,
+    "secondsReversing": 10
+  },
+  "money": {
+    "fee": 155,
+    "lorry": 44,
+    "crew": 61,
+    "fines": 18,
+    "overtime": 15,
+    "profit": 17,
+    "balanceBefore": 0,
+    "balanceAfter": 17
+  },
+  "route": [
+    "in",
+    "a",
+    "a1",
+    "b1",
+    "b2",
+    "c2",
+    "d",
+    "e",
+    "d",
+    "c1",
+    "b1",
+    "b2",
+    "a2",
+    "z",
+    "out"
+  ]
+}

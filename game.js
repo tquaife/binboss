@@ -1952,7 +1952,7 @@ function freshState(mode, team = null, binSeed = newBinSeed(), recycling = false
     team,
     season, weather,
     level: null,              // the campaign's terms for the day being played
-    mode,                     // 'title' | 'help' | 'hire' | 'play' | 'over' (free play) | 'payslip' | 'sunday' (campaign)
+    mode,                     // 'title' | 'help' | 'test' (see openTest) | 'hire' | 'play' | 'over' (free play) | 'payslip' | 'sunday' (campaign)
     page: 0,                  // of the how to play screens
     home: null,               // campaign: when the lorry got back to the depot
     t: 0,
@@ -2350,7 +2350,7 @@ function endGame() {
 }
 
 // ---------------------------------------------------------------- campaign
-// A year is four seasons of two weeks. Every week has the same six maps, Monday to Saturday: each
+// A year is four seasons of a week each. Every week has the same six maps, Monday to Saturday: each
 // day, hire a lorry and crew, play the map, then get a pay slip. Sunday sums up the week. All the money and
 // stats are here; `python3 tests/balance.py` plays possible teams to check them.
 const LORRIES = [
@@ -2379,7 +2379,7 @@ const LEVELS = [
   { map: WEEK_MAPS[5], fee: 215, shift: 500, extra: 80, fine: 4, overtime: 6 },
 ];
 const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
-const SEASON_WEEKS = 2, YEAR_WEEKS = SEASONS.length * SEASON_WEEKS;
+const SEASON_WEEKS = 1, YEAR_WEEKS = SEASONS.length * SEASON_WEEKS;
 const BAD_WEATHER = { AUTUMN: 'rain', WINTER: 'snow' }, BAD_CHANCE = 0.5;
 const MAX_STREAK = 5;      // days in a row before a worker has to have one off
 const MAX_DEBT = 100;      // the most that can be owed at the end of the year
@@ -2467,10 +2467,18 @@ const underWay = () => campaign.year > 1 || campaign.week > 0 || campaign.day > 
 
 function loadCampaign() {
   try {
-    const c = window.BINBOSS_TEST ? null : JSON.parse(localStorage.getItem(SAVE_KEY));
-    if (c && validSave(c)) return c;
+    const c = window.BINBOSS_TEST ? null : readSave(JSON.parse(localStorage.getItem(SAVE_KEY)));
+    if (c) return c;
   } catch (e) { /* nothing saved, or storage unavailable */ }
   return newCampaign(null);
+}
+// The campaign in a save, or null if it is damaged. A save from when seasons were longer carries
+// on in the same season; those from before `seasonWeeks` was saved had two weeks to a season.
+function readSave(save) {
+  if (!save) return null;
+  const { seasonWeeks = 2, ...c } = save;
+  if (seasonWeeks !== SEASON_WEEKS) c.week = Math.floor(c.week / seasonWeeks) * SEASON_WEEKS;
+  return validSave(c) ? c : null;
 }
 function validSave(c) {
   const upTo = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
@@ -2482,9 +2490,11 @@ function validSave(c) {
     && list(c.log, c.day, l => l && ['emptied', 'total', 'time', 'fee', 'hire', 'fines', 'overtime', 'profit'].every(k => Number.isFinite(l[k])))
     && !!LORRIES[c.team.lorry] && Array.isArray(c.team.crew) && c.team.crew.length <= MAX_CREW && c.team.crew.every(i => CREW[i]);
 }
+let saved = true;          // whether the last save worked: some browsers don't allow it
+const saveText = () => JSON.stringify({ ...campaign, seasonWeeks: SEASON_WEEKS });
 function saveCampaign() {
-  if (window.BINBOSS_TEST) return;
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(campaign)); } catch (e) { /* play on without saving */ }
+  if (window.BINBOSS_TEST || test.real) return;
+  try { localStorage.setItem(SAVE_KEY, saveText()); saved = true; } catch (e) { saved = false; }
 }
 
 // Go on from the title screen or a pay slip: to the next day's hiring, or Sunday.
@@ -2550,6 +2560,34 @@ function finishLevel() {
   sfx('end');
 }
 
+// ---- test days
+// A hidden way to play any day of the campaign, for testing: T on the title screen, then choose the
+// day, season, weather and kind of round. Only on a computer, with the page opened from disk. A
+// stand-in campaign is used for the day, with the real one kept in `test.real` and nothing saved.
+const test = { real: null, row: 0, day: 0, season: 0, bad: false, recycling: false, team: null };
+const canTest = () => location.protocol === 'file:' && !touchFirst();
+const testWeather = () => (test.bad && BAD_WEATHER[SEASONS[test.season]]) || 'dry';
+function openTest() {
+  if (!canTest()) return;
+  if (test.real) { test.team = campaign.team; campaign = test.real; test.real = null; }
+  confirmReset = false;
+  G = freshState('test', null, undefined, test.recycling, { map: LEVELS[test.day].map, season: SEASONS[test.season], weather: testWeather() });
+}
+const TEST_ROWS = [
+  { name: 'DAY', value: () => `${DAYS[test.day]}: ${LEVELS[test.day].map.name}`, change: n => { test.day = (test.day + n + LEVELS.length) % LEVELS.length; } },
+  { name: 'SEASON', value: () => SEASONS[test.season], change: n => { test.season = (test.season + n + SEASONS.length) % SEASONS.length; } },
+  { name: 'WEATHER', value: () => testWeather().toUpperCase(), change: () => { test.bad = !!BAD_WEATHER[SEASONS[test.season]] && !test.bad; } },
+  { name: 'ROUND', value: () => (test.recycling ? 'RECYCLING DAY' : 'BIN DAY'), change: () => { test.recycling = !test.recycling; } },
+];
+function testMove(step) { test.row = (test.row + step + TEST_ROWS.length) % TEST_ROWS.length; }
+function testChange(step) { TEST_ROWS[test.row].change(step); openTest(); }
+function startTest() {
+  test.real = campaign;
+  campaign = { ...newCampaign(null), week: test.season * SEASON_WEEKS, day: test.day, team: test.team || campaign.team,
+               days: LEVELS.map(() => test.recycling), weather: LEVELS.map(testWeather) };
+  openHire();
+}
+
 // Sunday: how the week went and, after the last one of the year, whether the bank lets you go on.
 const yearOver = () => campaign.week === YEAR_WEEKS - 1;
 const isBust = () => yearOver() && campaign.balance < -MAX_DEBT;
@@ -2576,6 +2614,7 @@ function playtestReport(slip) {
   const { passed, emptied, total, fee, lorry, crew, fines, overtime, profit, before, after } = slip;
   return {
     format: 2,
+    test: !!test.real,           // a test day, not part of a campaign
     played: new Date().toISOString(),
     year: slip.year, week: slip.week + 1, day: DAYS[slip.day], season: G.season, weather: G.weather,
     map: G.map.name,
@@ -2607,7 +2646,7 @@ function savePlaytest(report) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2) + '\n'], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `binboss-${stamp}-y${report.year}w${report.week}-${report.day.slice(0, 3).toLowerCase()}.json`;
+  link.download = `binboss-${stamp}-y${report.year}w${report.week}-${report.day.slice(0, 3).toLowerCase()}${report.test ? '-test' : ''}.json`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
@@ -2697,11 +2736,12 @@ function render() {
   ctx.restore();
   drawSky();
   if (G.mode === 'play' && G.map.depot) drawPointers(cam);
-  if (['hire', 'help', 'sunday'].includes(G.mode)) skin.hudBar();
+  if (['hire', 'help', 'sunday', 'test'].includes(G.mode)) skin.hudBar();
   else drawHud();
   if (G.mode === 'title') drawTitle();
   if (G.mode === 'help') drawHelp();
   if (G.mode === 'sunday') drawSunday();
+  if (G.mode === 'test') drawTest();
   if (G.mode === 'hire') drawHire();
   if (G.mode === 'over') drawResults();
   if (G.mode === 'payslip') drawPaySlip();
@@ -2938,7 +2978,7 @@ function drawTitle() {
   if (!onCampaign && !touch) centreText(ctx, `UP OR DOWN: CHANGE TO ${freeRecycling ? 'BIN' : 'RECYCLING'} DAY`, 190, C.grey);
   if (onCampaign && started && (confirmReset || !touch))
     centreText(ctx, confirmReset ? `${touch ? 'TAP' : 'PRESS N'} AGAIN TO LOSE THIS CAMPAIGN` : 'N: START A NEW CAMPAIGN', 190, confirmReset ? C.red : C.grey);
-  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, touch ? 'TAP START' : 'PRESS ENTER TO START', 201, C.green);
+  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, `${touch ? 'TAP' : 'PRESS ENTER TO'} ${onCampaign && started ? 'CONTINUE' : 'START'}`, 201, C.green);
   centreText(ctx, touch ? 'TAP HOW TO PLAY FOR THE RULES' : 'H: HOW TO PLAY', 210, C.orange);
 }
 
@@ -2963,8 +3003,9 @@ const HELP = [
     [`- NOBODY WORKS MORE THAN ${MAX_STREAK} DAYS IN A ROW. WHOEVER WORKS`, 'MONDAY TO FRIDAY IS ON LEAVE ON SATURDAY.'],
     ['- SUNDAY IS A REST, AND SHOWS HOW THE WEEK WENT. THEN THE', 'SAME PLACES COME ROUND AGAIN, WITH DIFFERENT BINS OUT.'],
     ['- AT LEAST ONE DAY A WEEK IS A RECYCLING DAY.', ''],
-    [`- EACH SEASON LASTS ${SEASON_WEEKS} WEEKS. IN AUTUMN IT MAY RAIN AND IN`, 'WINTER IT MAY SNOW, WHICH SLOWS EVERYBODY DOWN.'],
+    [`- EACH SEASON LASTS ${SEASON_WEEKS === 1 ? 'A WEEK' : `${SEASON_WEEKS} WEEKS`}. IN AUTUMN IT MAY RAIN AND IN`, 'WINTER IT MAY SNOW, WHICH SLOWS EVERYBODY DOWN.'],
     ['- YOU CAN GO INTO DEBT, BUT IF YOU OWE THE BANK MORE THAN', `${pounds(MAX_DEBT)} AT THE END OF WINTER, THE GAME IS OVER.`],
+    ['- THE GAME IS SAVED AFTER EACH DAY, SO YOU CAN STOP THERE.', ''],
   ]],
 ];
 function drawHelp() {
@@ -2991,6 +3032,25 @@ function drawHelp() {
 
 // ---- campaign screens
 const WEATHER_NAMES = { dry: 'DRY', rain: 'RAIN, SO EVERYONE IS SLOWER', snow: 'SNOW, SO EVERYONE IS MUCH SLOWER' };
+// Under a pay slip or Sunday's figures: whether it is safe to stop playing.
+function drawSaved(y) {
+  if (test.real) centreText(ctx, 'TEST DAY: NOTHING IS SAVED', y, C.grey);
+  else if (saved) centreText(ctx, 'GAME SAVED. YOU CAN CONTINUE LATER', y, C.white);
+  else centreText(ctx, 'THIS BROWSER WONT LET THE GAME BE SAVED', y, C.red);
+}
+function drawTest() {
+  skin.panel(56, 72, 208, 112);
+  centreText(ctx, 'TEST A DAY', 81, C.yellow, 2);
+  TEST_ROWS.forEach(({ name, value }, i) => {
+    const y = 102 + i * 13, here = i === test.row;
+    if (here) skin.plate(64, y - 3, 192, 11, '#3f5a6b');
+    drawText(ctx, name, 72, y, C.grey);
+    drawText(ctx, here ? `< ${value()} >` : value(), 116, y, here ? C.white : C.green);
+  });
+  centreText(ctx, 'ARROWS: CHOOSE   ENTER: PLAY   ESC: BACK', 160, C.white);
+  centreText(ctx, 'YOUR OWN CAMPAIGN IS LEFT ALONE', 170, C.grey);
+}
+
 // How good a value is on a bar, from 0.15 (worst on offer) to 1 (best).
 function rate(value, all) {
   const cap = v => (v === Infinity ? 200 : v);
@@ -3006,7 +3066,7 @@ function drawHire() {
   };
   skin.panel(12, 20, 296, 230);
   centreText(ctx, `${DAYS[campaign.day]}: ${G.map.name}`, 25, C.yellow, 2);
-  centreText(ctx, `${G.season}, WEEK ${campaign.week % SEASON_WEEKS + 1} OF ${SEASON_WEEKS}   WEATHER: ${WEATHER_NAMES[G.weather]}`, 39, G.weather === 'dry' ? C.white : '#9fd0ff');
+  centreText(ctx, `${G.season}, WEEK ${campaign.week + 1} OF ${YEAR_WEEKS}   WEATHER: ${WEATHER_NAMES[G.weather]}`, 39, G.weather === 'dry' ? C.white : '#9fd0ff');
   centreText(ctx, `${G.recycling ? 'RECYCLING DAY!   ' : ''}FEE ${pounds(level.fee)}   ${items()} ${total}   SHIFT ${clock(level.shift)}`, 46,
              G.recycling ? C.green : C.white);
   centreText(ctx, `${G.recycling ? 'COLLECT' : 'EMPTY'} AT LEAST ${minimumBins(total)} ${items()} OR THE COUNCIL WONT PAY`, 53, C.white);
@@ -3068,8 +3128,9 @@ function drawPaySlip() {
   });
   skin.plate(80, 134, 160, 1, C.grey);
   if (s.tip) centreText(ctx, s.tip, 187, C.orange);
-  const next = touch ? `TAP ${menuLabels()[0]}` : s.day === LEVELS.length - 1 ? 'PRESS ENTER FOR SUNDAY' : 'PRESS ENTER FOR THE NEXT DAY';
-  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, next, 198, C.green);
+  const next = touch ? `TAP ${menuLabels()[0]}` : test.real ? 'PRESS ENTER FOR ANOTHER TEST' : s.day === LEVELS.length - 1 ? 'PRESS ENTER FOR SUNDAY' : 'PRESS ENTER FOR THE NEXT DAY';
+  if (Math.floor(performance.now() / 500) % 2) centreText(ctx, next, 197, C.green);
+  drawSaved(206);
 }
 
 function drawSunday() {
@@ -3077,7 +3138,7 @@ function drawSunday() {
   const bust = isBust(), done = yearOver(), profit = sum('profit');
   skin.panel(12, 20, 296, 230);
   centreText(ctx, bust ? 'GAME OVER' : done ? `END OF YEAR ${year}` : 'SUNDAY: A DAY OFF', 28, bust ? C.red : C.yellow, 2);
-  centreText(ctx, `HOW THE WEEK WENT: ${G.season}, WEEK ${week % SEASON_WEEKS + 1} OF ${SEASON_WEEKS}, YEAR ${year}`, 45, C.white);
+  centreText(ctx, `HOW THE WEEK WENT: ${G.season}, WEEK ${week + 1} OF ${YEAR_WEEKS}, YEAR ${year}`, 45, C.white);
   const RIGHT = [142, 162, 184, 207, 233, 269, 298];       // columns of figures, by their right-hand edges
   const line = (y, name, cells, colours) => {
     drawText(ctx, name, 22, y, colours[0]);
@@ -3097,7 +3158,8 @@ function drawSunday() {
   centreText(ctx, bust ? `YOU OWE MORE THAN ${pounds(MAX_DEBT)}, SO THE BANK HAS CLOSED YOUR ACCOUNT`
     : done ? (campaign.best === null || balance > campaign.best ? 'YOUR BEST YEAR END YET! SPRING IS ON ITS WAY' : 'SPRING IS ON ITS WAY')
     : balance < -MAX_DEBT ? `PAY OFF ${pounds(-MAX_DEBT - balance)} OR MORE BY THE END OF THE YEAR` : `${left} MORE WEEK${left === 1 ? '' : 'S'} THIS YEAR`, 204, bust || balance < -MAX_DEBT ? C.red : C.white);
-  if (!done && seasonOf(week + 1) !== G.season) centreText(ctx, `NEXT WEEK IT IS ${seasonOf(week + 1)}`, 214, C.yellow);
+  if (!done && seasonOf(week + 1) !== G.season) centreText(ctx, `NEXT WEEK IT IS ${seasonOf(week + 1)}`, 213, C.yellow);
+  if (!bust) drawSaved(224);
   if (Math.floor(performance.now() / 500) % 2) centreText(ctx, touch ? `TAP ${menuLabels()[0]}` : bust ? 'PRESS ENTER TO FINISH' : 'PRESS ENTER FOR MONDAY', 234, C.green);
 }
 
@@ -3126,14 +3188,16 @@ function drawResults() {
 function proceed() {
   if (G.paused) G.paused = false;
   else if (G.mode === 'hire') hireChoose();
-  else if (G.mode === 'payslip') openDay();
+  else if (G.mode === 'payslip') { if (test.real) openTest(); else openDay(); }
+  else if (G.mode === 'test') startTest();
   else if (G.mode === 'sunday') leaveSunday();
   else if (G.mode === 'help') { if (G.page < HELP.length - 1) G.page++; else goBack(); }
   else if (G.mode === 'title' && onCampaign) openDay();
   else if (G.mode === 'title' || G.mode === 'over') newGame();
 }
 function goBack() {
-  if (['hire', 'payslip', 'sunday'].includes(G.mode)) showCampaignTitle();
+  if (test.real) openTest();                 // at any point in a test day
+  else if (['hire', 'test', 'payslip', 'sunday'].includes(G.mode)) showCampaignTitle();
   else if (G.mode === 'help') G.mode = 'title';
   else if (G.mode === 'over') chooseMap(0);
 }
@@ -3154,6 +3218,11 @@ addEventListener('keydown', e => {
     if (step) { e.preventDefault(); hireMove(step); return; }
     if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) hireChoose(); return; }
   }
+  if (G.mode === 'test') {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[e.code], change = { ArrowLeft: -1, ArrowRight: 1 }[e.code];
+    if (step || change) { e.preventDefault(); if (step) testMove(step); else testChange(change); return; }
+  }
+  if (e.code === 'KeyT' && !e.repeat && G.mode === 'title') { openTest(); return; }                    // hidden: test days
   if (e.code === 'KeyH' && !e.repeat) { showHelp(); return; }
   if (e.code === 'KeyN' && !e.repeat && G.mode === 'title' && onCampaign) { askReset(); return; }
   if (e.code === 'Space') { e.preventDefault(); keys.space = true; return; }
@@ -3203,12 +3272,13 @@ let padMode = '', padSince = 0;    // which buttons are showing, and since when
 function menuLabels() {
   if (G.paused) return ['CARRY ON', '', ''];
   switch (G.mode) {
-    case 'title': return ['START', !onCampaign ? (freeRecycling ? 'BIN DAY' : 'RECYCLING DAY')
+    case 'title': return [onCampaign && underWay() ? 'CONTINUE' : 'START', !onCampaign ? (freeRecycling ? 'BIN DAY' : 'RECYCLING DAY')
       : underWay() ? (confirmReset ? 'REALLY?' : 'NEW CAMPAIGN') : '', 'HOW TO PLAY'];
     case 'help': return [G.page < HELP.length - 1 ? 'NEXT PAGE' : 'DONE', G.page < HELP.length - 1 ? 'BACK' : '', ''];
     case 'sunday': return [isBust() ? 'FINISH' : 'MONDAY', 'TITLE', ''];
     case 'hire': return ['START', 'BACK', ''];
-    case 'payslip': return [G.slip.day === LEVELS.length - 1 ? 'SUNDAY' : 'NEXT DAY', 'TITLE', ''];
+    case 'test': return ['PLAY', 'BACK', ''];
+    case 'payslip': return test.real ? ['TEST AGAIN', '', ''] : [G.slip.day === LEVELS.length - 1 ? 'SUNDAY' : 'NEXT DAY', 'TITLE', ''];
     case 'over': return ['PLAY AGAIN', 'CHANGE MAP', ''];
   }
   return ['', '', ''];
@@ -3351,7 +3421,7 @@ if (touchFirst()) setTouch(true);
 
 // Hooks for tests and for poking at the game from the console.
 window.BinBoss = {
-  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, WEEK_MAPS, todaysLevel, campaignDay, recyclingDays, weekWeather, validSave, newCampaign, camera, isBust, waysOn, waysBack, nearestBin, needsHelp, signal, settle, payTip, textWidth, playtestReport, minimumBins, hireCost, freshState,
+  get G() { return G; }, keys, MAPS, LORRIES, CREW, LEVELS, WEEK_MAPS, todaysLevel, campaignDay, recyclingDays, weekWeather, validSave, readSave, saveText, newCampaign, camera, isBust, waysOn, waysBack, nearestBin, needsHelp, signal, settle, payTip, textWidth, playtestReport, minimumBins, hireCost, freshState,
   get campaign() { return campaign; }, set campaign(c) { campaign = c; }, set G(g) { G = g; },
   showCampaignTitle, openHire, openSunday, startLevel, chooseMap, indicate, newGame, update, dispatch, dockPoint, render, pads, setTouch, pauseGame, get touch() { return touch; },
   setSkin: name => setSkin(name === 'classic' ? classic : modern),

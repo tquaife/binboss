@@ -453,6 +453,28 @@ parts.campaign = () => {
   ok(B.G.mode === 'hire' && B.G.map === B.WEEK_MAPS[1] && B.G.hire.team.crew.join() === '0,1', 'then Tuesday, with the last team suggested');
 };
 
+// The hidden test days. The tests are opened from disk, so they are allowed here.
+parts.testdays = () => {
+  const { LEVELS } = B;
+  B.campaign = { ...B.newCampaign(30), week: 1, day: 2, balance: 77, log: [{}, {}], team: { lorry: 1, crew: [1] } };
+  const real = B.campaign, before = JSON.stringify(real), same = () => B.campaign === real && JSON.stringify(real) === before;
+  B.showCampaignTitle(); snap('Title, campaign under way'); key('KeyT'); ok(B.G.mode === 'test' && B.G.map === LEVELS[0].map, 'T on the title screen offers test days');
+  key('ArrowLeft'); ok(B.G.map === LEVELS[5].map, 'any map'); key('ArrowDown'); key('ArrowDown'); key('ArrowRight'); ok(B.G.weather === 'dry', 'no bad weather in spring');
+  key('ArrowUp'); key('ArrowLeft'); key('ArrowDown'); key('ArrowRight'); ok(B.G.season === 'WINTER' && B.G.weather === 'snow', 'season and weather');
+  key('ArrowDown'); key('ArrowRight'); ok(B.G.recycling, 'and the kind of round'); snap('Test days'); B.setSkin('classic'); snap('Test days, classic'); B.setSkin('modern');
+  key('Escape'); ok(B.G.mode === 'title' && same(), 'escape goes back to the title'); key('KeyT');
+  const hiring = () => B.G.mode === 'hire' && B.G.map === LEVELS[5].map && B.G.weather === 'snow' && B.G.recycling && B.G.season === 'WINTER';
+  key('Enter'); ok(hiring() && B.G.hire.team.crew.join() === '1', 'enter goes to hiring for that day'); snap('Hiring for a test day');
+  key('Escape'); ok(B.G.mode === 'test' && same(), 'escape from there goes back');
+  key('Enter'); B.startLevel({ lorry: 0, crew: [2, 3] }); run(5); key('Escape'); ok(B.G.mode === 'test' && same(), 'and in the middle of a round');
+  key('Enter'); ok(B.G.hire.team.crew.join() === '2,3', 'the last test team is suggested');
+  const slip = finish({ lorry: 0, crew: [2, 3] }, 1); snap('Test pay slip');
+  const rep = B.playtestReport(slip); ok(B.G.mode === 'payslip' && rep.test && rep.day === 'SATURDAY' && rep.week === 4, 'the pay slip comes as usual, and the play-test file says it was a test');
+  key('Enter'); ok(B.G.mode === 'test' && same(), 'then the choice again, with the real campaign untouched');
+  key('Escape'); key('Enter'); ok(B.G.mode === 'hire' && B.campaign === real && B.G.map === LEVELS[2].map, 'which goes on from where it was');
+  key('KeyT'); ok(B.G.mode === 'hire', 'T does nothing away from the title');
+};
+
 parts.week = () => {
   const { CREW, LEVELS } = B, team = { lorry: 0, crew: [0, 1] }, goTo = n => { while (B.G.hire.row !== n) key('ArrowDown'); };
   ok(LEVELS.length === 6 && new Set(LEVELS.map(l => l.map)).size === 6 && LEVELS.every(l => !B.MAPS.includes(l.map)) && B.MAPS.length === 5, 'six maps in the campaign, none of them in free play');
@@ -472,15 +494,21 @@ parts.week = () => {
   key('Enter'); ok(B.G.mode === 'hire' && B.campaign.week === 1 && B.campaign.day === 0 && B.G.map === B.WEEK_MAPS[0] && B.campaign.streak.every(n => n === 0) && B.campaign.balance === sum, 'then Monday again: everyone rested, money kept');
   // a year of Sundays
   const sunday = (week, balance, best = null) => { B.campaign = { ...B.newCampaign(best), week, day: 6, balance, log: LEVELS.map(() => ({ emptied: 40, total: 50, time: 300, fee: 150, hire: 90, fines: 30, overtime: 10, profit: 20 })), team }; B.openSunday(); };
-  const seasons = []; for (let w = 0; w < 7; w++) { sunday(w, 0); seasons.push(B.G.season); key('Enter'); ok(B.campaign.week === w + 1 && B.G.mode === 'hire', `week ${w + 2} follows week ${w + 1}`); } seasons.push(B.G.season);
-  ok(seasons.join() === 'SPRING,SPRING,SUMMER,SUMMER,AUTUMN,AUTUMN,WINTER,WINTER', 'two weeks to a season');
-  sunday(6, -500); ok(!B.isBust(), 'any debt will do before the end of the year'); snap('In debt');
-  sunday(7, -100, 40); ok(!B.isBust(), '£100 of debt is allowed'); snap('End of the year'); key('Enter');
+  const seasons = []; for (let w = 0; w < 3; w++) { sunday(w, 0); seasons.push(B.G.season); key('Enter'); ok(B.campaign.week === w + 1 && B.G.mode === 'hire', `week ${w + 2} follows week ${w + 1}`); } seasons.push(B.G.season);
+  ok(seasons.join() === 'SPRING,SUMMER,AUTUMN,WINTER', 'a week to a season');
+  sunday(2, -500); ok(!B.isBust(), 'any debt will do before the end of the year'); snap('In debt');
+  sunday(3, -100, 40); ok(!B.isBust(), '£100 of debt is allowed'); snap('End of the year'); key('Enter');
   ok(B.campaign.year === 2 && B.campaign.week === 0 && B.campaign.balance === -100 && B.campaign.best === 40 && B.G.mode === 'hire' && B.G.season === 'SPRING', 'so play goes on in the spring, still owing it');
-  sunday(7, -101, 40); ok(B.isBust(), '£101 is not'); snap('Game over'); key('Enter');
+  sunday(3, -101, 40); ok(B.isBust(), '£101 is not'); snap('Game over'); key('Enter');
   ok(B.G.mode === 'title' && B.campaign.year === 1 && B.campaign.balance === 0 && B.campaign.best === 40, 'the game is over, and a new one is ready');
-  sunday(7, 90, 40); key('Enter'); ok(B.campaign.best === 90, 'a better year end is remembered');
-  const c = B.newCampaign(null); ok(B.validSave(c) && [{ day: 7 }, { week: 8 }, { balance: 1.5 }, { days: [true] }, { weather: Array(6).fill('fog') }, { day: 2 }, { team: { lorry: 9, crew: [] } }].every(x => { try { return !B.validSave({ ...c, ...x }); } catch (e) { return true; } }), 'damaged saves are refused');
+  sunday(3, 90, 40); key('Enter'); ok(B.campaign.best === 90, 'a better year end is remembered');
+  const c = B.newCampaign(null); ok(B.validSave(c) && [{ day: 7 }, { week: 4 }, { balance: 1.5 }, { days: [true] }, { weather: Array(6).fill('fog') }, { day: 2 }, { team: { lorry: 9, crew: [] } }].every(x => { try { return !B.validSave({ ...c, ...x }); } catch (e) { return true; } }), 'damaged saves are refused');
+  // saves
+  sunday(2, 70, 40); const back = B.readSave(JSON.parse(B.saveText()));
+  ok(JSON.stringify(back) === JSON.stringify(B.campaign), 'a save comes back just as it was');
+  const old = [0, 1, 2, 3, 4, 5, 6, 7].map(week => B.readSave({ ...B.campaign, week }));
+  ok(old.every(o => o) && old.map(o => o.week).join() === '0,0,1,1,2,2,3,3' && old[7].balance === 70 && old[7].day === 6, 'a save from when seasons lasted two weeks carries on in the same season');
+  ok(B.readSave(null) === null && B.readSave({ ...B.campaign, week: 8 }) === null, 'no save, or a damaged one, gives none');
 };
 
 const rounds = (...days) => {
@@ -536,15 +564,15 @@ parts.weather = () => {
     ok(!bad, `${kind}: lorry at ${lorry * 100}%, crew at ${crew * 100}%, and every lorry still faster than every worker`);
   }
   const share = w => { let bad = 0; const kinds = new Set(); for (let i = 0; i < 2000; i++) for (const x of B.weekWeather(w)) { kinds.add(x); if (x !== 'dry') bad++; } return [bad / 12000, [...kinds].sort().join()]; };
-  ok([0, 1, 2, 3].every(w => share(w)[1] === 'dry'), 'spring and summer are always dry');
-  ok([4, 5].every(w => share(w)[1] === 'dry,rain' && Math.abs(share(w)[0] - 0.5) < 0.03), 'half the days in autumn are wet');
-  ok([6, 7].every(w => share(w)[1] === 'dry,snow' && Math.abs(share(w)[0] - 0.5) < 0.03), 'and it snows on half of those in winter');
+  ok([0, 1].every(w => share(w)[1] === 'dry'), 'spring and summer are always dry');
+  ok([2].every(w => share(w)[1] === 'dry,rain' && Math.abs(share(w)[0] - 0.5) < 0.03), 'half the days in autumn are wet');
+  ok([3].every(w => share(w)[1] === 'dry,snow' && Math.abs(share(w)[0] - 0.5) < 0.03), 'and it snows on half of those in winter');
   B.chooseMap(0); ok(B.G.season === 'SUMMER' && B.G.weather === 'dry', 'free play is always a dry summer\'s day');
   // drawing must not disturb the game, in any season or either skin
-  for (const [week, weather] of [[0, 'dry'], [2, 'dry'], [4, 'dry'], [4, 'rain'], [6, 'dry'], [6, 'snow']]) for (const look of ['modern', 'classic']) {
+  for (const [week, weather] of [[0, 'dry'], [1, 'dry'], [2, 'dry'], [2, 'rain'], [3, 'dry'], [3, 'snow']]) for (const look of ['modern', 'classic']) {
     B.setSkin(look); B.campaign = { ...B.newCampaign(null), week, day: 2, weather: Array(6).fill(weather) };
     B.startLevel({ lorry: 0, crew: [1, 2] }); G = B.G; B.indicate('right'); run(4); G.t = 21; const before = JSON.stringify([G.lorry, G.t, G.emptied]); snap(`${G.season}, ${weather}, ${look}`);
-    ok(JSON.stringify([G.lorry, G.t, G.emptied]) === before && G.season === ['SPRING', 'SUMMER', 'AUTUMN', 'WINTER'][week / 2], `${G.season}, ${weather}, ${look} draws`);
+    ok(JSON.stringify([G.lorry, G.t, G.emptied]) === before && G.season === ['SPRING', 'SUMMER', 'AUTUMN', 'WINTER'][week], `${G.season}, ${weather}, ${look} draws`);
   }
   B.setSkin('modern');
 };
@@ -612,7 +640,7 @@ parts.controls = () => {
     B.campaign = { ...B.newCampaign(null), day: 1, balance: 50, log: [{}], team: { lorry: 0, crew: [1, 2] } }; B.showCampaignTitle();
     tap(P.menu[2]); ok(B.G.mode === 'help' && P.menu[2].hidden, 'how to play button'); snap('How to play, touch'); tap(P.menu[0]); tap(P.menu[0]); ok(B.G.mode === 'title', 'and back');
     tap(P.menu[1]); snap('New campaign, touch'); ok(B.campaign.day === 1 && P.menu[1].textContent === 'REALLY?', 'new campaign asks first');
-    B.showCampaignTitle(); tap(P.menu[0]); ok(B.G.mode === 'hire', 'hiring'); snap('Hiring, touch');
+    B.showCampaignTitle(); B.render(); ok(P.menu[0].textContent === 'CONTINUE', 'a campaign under way is continued'); tap(P.menu[0]); ok(B.G.mode === 'hire', 'hiring'); snap('Hiring, touch');
     tap(P.menu[1]); ok(B.G.mode === 'title', 'back'); tap(P.menu[0]); tap(P.menu[0]); G = B.G;
     ok(G.mode === 'play' && G.level && !P.crew[1].hidden && P.crew[2].hidden && P.crew[0].children[1].textContent === 'STEADY', 'one button for each worker hired, with their name');
     runUntil(() => { steer(); return G.mode === 'payslip'; }, 200); snap('Pay slip, touch'); ok(B.playtestReport(G.slip).controls === 'touch', 'play-test file says it was touch');

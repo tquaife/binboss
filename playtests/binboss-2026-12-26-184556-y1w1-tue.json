@@ -1,0 +1,106 @@
+{
+  "format": 2,
+  "played": "2026-12-26T18:45:56.159Z",
+  "year": 1,
+  "week": 1,
+  "day": "TUESDAY",
+  "season": "SPRING",
+  "weather": "dry",
+  "map": "LITTERHAMPTON",
+  "binSeed": 4269538696,
+  "controls": "keys",
+  "shops": 1,
+  "largeBins": 1,
+  "recycling": false,
+  "settings": {
+    "fee": 165,
+    "shift": 300,
+    "extra": 60,
+    "fine": 3,
+    "overtime": 5,
+    "passShare": 0.75
+  },
+  "lorry": {
+    "name": "CITY HAULER",
+    "cost": 44,
+    "speed": 34
+  },
+  "crew": [
+    {
+      "name": "ROOKIE",
+      "cost": 8,
+      "speed": 14,
+      "range": 45,
+      "tip": 1.8,
+      "emptied": 2,
+      "secondsOut": 16.4,
+      "timesPaused": 0
+    },
+    {
+      "name": "STEADY",
+      "cost": 15,
+      "speed": 18,
+      "range": 70,
+      "tip": 1,
+      "emptied": 2,
+      "secondsOut": 28.7,
+      "timesPaused": 0
+    },
+    {
+      "name": "STRONG",
+      "cost": 16,
+      "speed": 18,
+      "range": 60,
+      "tip": 0.3,
+      "emptied": 2,
+      "secondsOut": 16.5,
+      "timesPaused": 0
+    },
+    {
+      "name": "SPRINTER",
+      "cost": 22,
+      "speed": 23,
+      "range": 70,
+      "tip": 1,
+      "emptied": 1,
+      "secondsOut": 7.4,
+      "timesPaused": 0
+    }
+  ],
+  "result": {
+    "passed": false,
+    "emptied": 7,
+    "total": 46,
+    "seconds": 89.5,
+    "secondsStopped": 36.1,
+    "secondsWaiting": 1.3,
+    "secondsReversing": 0
+  },
+  "money": {
+    "fee": 0,
+    "lorry": 44,
+    "crew": 61,
+    "fines": 0,
+    "overtime": 0,
+    "profit": -105,
+    "balanceBefore": 17,
+    "balanceAfter": -88
+  },
+  "route": [
+    "in",
+    "a",
+    "z",
+    "a2",
+    "b2",
+    "c2",
+    "c",
+    "q",
+    "c",
+    "c1",
+    "b1",
+    "a1",
+    "a",
+    "z",
+    "out"
+  ]
+}
